@@ -591,13 +591,13 @@ async function postAndVerify(name: string, job: ClaimedJob, expectedTotal: bigin
     U_HTL_ExtRef: doc.U_HTL_ExtRef,
     U_HTL_Property: doc.U_HTL_Property,
     U_HTL_FolioNo: doc.U_HTL_FolioNo,
-    lines: (doc.DocumentLines ?? []).map((l: any) => ({ ItemCode: l.ItemCode, Qty: l.Quantity, VatGroup: l.VatGroup, LineTotal: l.LineTotal, TaxTotal: l.TaxTotal, GrossTotal: l.GrossTotal, Warehouse: l.WarehouseCode, Dim1: l.CostingCode, Dim2: l.CostingCode2, COGSDim: l.COGSCostingCode, Account: l.AccountCode, TreeType: l.TreeType, Expenses: (l.DocumentLineAdditionalExpenses ?? []).map((e: any) => ({ ExpenseCode: e.ExpenseCode, LineTotal: e.LineTotal, TaxCode: e.TaxCode, VatSum: e.TaxSum ?? e.VatSum })) })),
+    lines: (doc.DocumentLines ?? []).map((l: any) => ({ ItemCode: l.ItemCode, Qty: l.Quantity, UoM: l.UoMCode, InvQty: l.InventoryQuantity, StockPrice: l.StockPrice, VatGroup: l.VatGroup, LineTotal: l.LineTotal, TaxTotal: l.TaxTotal, GrossTotal: l.GrossTotal, Warehouse: l.WarehouseCode, Dim1: l.CostingCode, Dim2: l.CostingCode2, COGSDim: l.COGSCostingCode, Account: l.AccountCode, TreeType: l.TreeType, Expenses: (l.DocumentLineAdditionalExpenses ?? []).map((e: any) => ({ ExpenseCode: e.ExpenseCode, LineTotal: e.LineTotal, TaxCode: e.TaxCode, VatSum: e.TaxSum ?? e.VatSum })) })),
     expenseTotal: doc.TotalExpenses ?? doc.TotalExpns,
     rounding: doc.RoundingDiffAmount,
   };
   check(totalOk ? 'ok' : 'warn', `  SAP total`, `${fmt(total)} (expected ${money(expectedTotal)})${doc.VatSum != null ? `, VAT ${fmt(doc.VatSum)}` : ''}`);
   check(branch === BRANCH_ID && doc.U_HTL_ExtRef === job.externalRef ? 'ok' : 'fail', `  branch / ext ref`, `BPLId ${branch}, U_HTL_ExtRef ${doc.U_HTL_ExtRef}, U_HTL_Property ${doc.U_HTL_Property}${doc.U_HTL_FolioNo ? `, folio ${doc.U_HTL_FolioNo}` : ''}`);
-  for (const l of (entry.sap as any).lines) console.log(`         line ${l.ItemCode} x${l.Qty} ${l.VatGroup} net ${fmt(l.LineTotal)} tax ${fmt(l.TaxTotal)} wh ${l.Warehouse ?? '-'} dims ${l.Dim1}/${l.Dim2} → revenue a/c ${l.Account}${l.Expenses.length ? ` + levy ${l.Expenses.map((e: any) => `${fmt(e.LineTotal)} (expense ${e.ExpenseCode}, ${e.TaxCode})`).join(', ')}` : ''}`);
+  for (const l of (entry.sap as any).lines) console.log(`         line ${l.ItemCode} x${l.Qty} ${l.UoM ?? ""} (stock qty ${l.InvQty ?? "?"}, cost ${l.StockPrice ?? "?"}) ${l.VatGroup} net ${fmt(l.LineTotal)} tax ${fmt(l.TaxTotal)} wh ${l.Warehouse ?? '-'} dims ${l.Dim1}/${l.Dim2} → revenue a/c ${l.Account}${l.Expenses.length ? ` + levy ${l.Expenses.map((e: any) => `${fmt(e.LineTotal)} (expense ${e.ExpenseCode}, ${e.TaxCode})`).join(', ')}` : ''}`);
 
   const transId = doc.TransNum ?? doc.TransactionNumber ?? doc.TransId;
   if (transId) {

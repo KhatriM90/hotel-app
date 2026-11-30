@@ -36,6 +36,8 @@ export interface SalesBomComponent {
   quantity: number;
   /** Warehouse set on the BOM line; null means "same as the parent line". */
   warehouse: string | null;
+  /** The component's inventory UoM entry; null when the item has no UoM group (then base units are used). */
+  inventoryUoMEntry: number | null;
 }
 
 /** OData string literal: single quotes doubled. */
@@ -89,12 +91,32 @@ export class ServiceLayerClient {
         ProductTreeLines: Array<{ ItemCode: string; Quantity: number; Warehouse: string | null }>;
       };
       if (tree.TreeType === 'iSalesTree') {
-        result = tree.ProductTreeLines.map((c) => ({ itemCode: c.ItemCode, quantity: c.Quantity, warehouse: c.Warehouse || null }));
+        result = [];
+        for (const c of tree.ProductTreeLines) {
+          result.push({ itemCode: c.ItemCode, quantity: c.Quantity, warehouse: c.Warehouse || null, inventoryUoMEntry: await this.inventoryUoMEntry(c.ItemCode) });
+        }
       }
     } catch (err) {
       if (!(err instanceof SapError) || err.status !== 404) throw err; // no BOM for this item
     }
     this.bomCache.set(itemCode, result);
+    return result;
+  }
+
+  private readonly uomCache = new Map<string, number | null>();
+
+  /**
+   * The item's inventory unit (UoM entry), or null for items without a UoM group.
+   * BOM quantities are in the inventory unit; a document line defaults to the
+   * sales unit (e.g. KG for an item stocked in GRAM), so the line must say which.
+   */
+  private async inventoryUoMEntry(itemCode: string): Promise<number | null> {
+    if (this.uomCache.has(itemCode)) return this.uomCache.get(itemCode)!;
+    const item = (await this.call('GET', `Items(${odataString(itemCode)})`)) as Record<string, unknown>;
+    const group = Number(item.UoMGroupEntry ?? -1);
+    const entry = item.InventoryUoMEntry ?? item.InventoryUOMEntry;
+    const result = group !== -1 && entry != null ? Number(entry) : null;
+    this.uomCache.set(itemCode, result);
     return result;
   }
 

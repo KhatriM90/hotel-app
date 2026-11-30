@@ -161,8 +161,8 @@ describe('mapping', () => {
       salesBom: async (code: string) =>
         code === 'K1-AC0021'
           ? [
-              { itemCode: 'K1-BR0349', quantity: 1, warehouse: '14' },
-              { itemCode: 'K1-KT0445', quantity: 0.02, warehouse: null },
+              { itemCode: 'K1-BR0349', quantity: 1, warehouse: '14', inventoryUoMEntry: null },
+              { itemCode: 'K1-KT0445', quantity: 0.02, warehouse: null, inventoryUoMEntry: 7 },
             ]
           : null,
     };
@@ -175,8 +175,8 @@ describe('mapping', () => {
     );
     expect(out).toEqual([
       { ItemCode: 'K1-AC0021', Quantity: 3, WarehouseCode: '30', TaxCode: 'O1', CostingCode2: 'ACCOMODA', TreeType: 'iSalesTree' },
-      { ItemCode: 'K1-BR0349', TreeType: 'iIngredient', Quantity: 3, WarehouseCode: '14', TaxCode: 'O1', CostingCode2: 'ACCOMODA' },
-      { ItemCode: 'K1-KT0445', TreeType: 'iIngredient', Quantity: 0.06, WarehouseCode: '30', TaxCode: 'O1', CostingCode2: 'ACCOMODA' },
+      { ItemCode: 'K1-BR0349', TreeType: 'iIngredient', Quantity: 3, UseBaseUnits: 'tYES', WarehouseCode: '14', TaxCode: 'O1', CostingCode2: 'ACCOMODA' },
+      { ItemCode: 'K1-KT0445', TreeType: 'iIngredient', Quantity: 0.06, UoMEntry: 7, WarehouseCode: '30', TaxCode: 'O1', CostingCode2: 'ACCOMODA' },
       { ItemCode: 'K1-BR0001', Quantity: 1, WarehouseCode: '08' },
     ]);
   });

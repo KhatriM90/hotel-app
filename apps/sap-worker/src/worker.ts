@@ -38,6 +38,9 @@ export async function withSalesBomComponents(lines: DocLine[], sl: Pick<ServiceL
         TreeType: 'iIngredient',
         // Quantities, not money: 6 dp is SAP's quantity precision ceiling.
         Quantity: Number((c.quantity * line.Quantity).toFixed(6)),
+        // BOM quantities are in the inventory unit; without this SAP reads them in the
+        // sales unit (320 GRAM became 320 KG in the first live test).
+        ...(c.inventoryUoMEntry != null ? { UoMEntry: c.inventoryUoMEntry } : { UseBaseUnits: 'tYES' }),
         ...(c.warehouse || line.WarehouseCode ? { WarehouseCode: c.warehouse || line.WarehouseCode } : {}),
         ...(line.TaxCode ? { TaxCode: line.TaxCode } : {}),
         ...(line.CostingCode ? { CostingCode: line.CostingCode } : {}),
