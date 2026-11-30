@@ -40,6 +40,10 @@ export interface SalesBomComponent {
   inventoryUoMEntry: number | null;
 }
 
+/** Customer-master UDFs (OCRD) holding the G/L account per payment method. */
+export const PAYMENT_ACCOUNT_FIELD = { CASH: 'U_HTL_AccCash', MPESA: 'U_HTL_AccMpesa', CARD: 'U_HTL_AccCard', BANK: 'U_HTL_AccBank' } as const;
+const PAYMENT_ACCOUNT_FIELDS = Object.values(PAYMENT_ACCOUNT_FIELD);
+
 /** OData string literal: single quotes doubled. */
 export function odataString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
@@ -101,6 +105,26 @@ export class ServiceLayerClient {
     }
     this.bomCache.set(itemCode, result);
     return result;
+  }
+
+  private readonly accountCache = new Map<string, { at: number; accounts: Record<string, string | null> }>();
+
+  /**
+   * The G/L account a customer's payments of this method go to, as mapped on the
+   * customer master in SAP (U_HTL_AccCash / Mpesa / Card / Bank). Cached for ten
+   * minutes so a change made in SAP is picked up without restarting the worker.
+   */
+  async customerPaymentAccount(cardCode: string, method: 'CASH' | 'MPESA' | 'CARD' | 'BANK'): Promise<string | null> {
+    let hit = this.accountCache.get(cardCode);
+    if (!hit || Date.now() - hit.at > 10 * 60_000) {
+      const bp = (await this.call(
+        'GET',
+        `BusinessPartners(${odataString(cardCode)})?$select=${PAYMENT_ACCOUNT_FIELDS.join(',')}`,
+      )) as Record<string, string | null>;
+      hit = { at: Date.now(), accounts: bp };
+      this.accountCache.set(cardCode, hit);
+    }
+    return hit.accounts[PAYMENT_ACCOUNT_FIELD[method]] || null;
   }
 
   private readonly uomCache = new Map<string, number | null>();

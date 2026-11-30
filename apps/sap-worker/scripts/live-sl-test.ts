@@ -274,6 +274,8 @@ async function main() {
   await step('User-defined fields', async () => {
     const r = await get(`UserFieldsMD?$select=TableName,Name,Type,Size&$filter=${encodeURIComponent("startswith(Name,'HTL_')")}`);
     for (const f of r.value as { TableName: string; Name: string }[]) (d.udfs[f.TableName] ??= []).push(f.Name);
+    const acc = ['HTL_AccCash', 'HTL_AccMpesa', 'HTL_AccCard', 'HTL_AccBank'].filter((n) => !(d.udfs.OCRD ?? []).includes(n));
+    check(acc.length ? 'warn' : 'ok', 'UDFs on OCRD (customer payment accounts)', acc.length ? `missing ${acc.map((m) => 'U_' + m).join(', ')} (run with --create-udfs)` : 'all present');
     for (const [table, label] of [['OINV', 'A/R invoices'], ['ORIN', 'A/R credit notes'], ['ORCT', 'incoming payments']]) {
       const have = d.udfs[table] ?? [];
       const missing = ['HTL_ExtRef', 'HTL_Property', 'HTL_FolioNo'].filter((n) => !have.includes(n));
@@ -526,8 +528,23 @@ async function main() {
 
   // c) Payments. Cash sales need no receipt: each outlet customer's control account IS
   //    that outlet's cash-in-hand account, so the invoice already debits cash.
-  //    M-Pesa is received to 11143008 LIPA NA MPESA and applied to the invoice.
+  //    M-Pesa receipts name only the method; the worker reads the account from the
+  //    customer master (U_HTL_AccMpesa) and applies the receipt to the invoice.
   const mpesa = env('SL_TEST_MPESA_ACCOUNT') ?? '11143008';
+  for (const card of [posCustomer, d.folioCustomer].filter(Boolean) as string[]) {
+    const bp = await tryGet(`BusinessPartners(${q(card)})?$select=CardCode,U_HTL_AccCash,U_HTL_AccMpesa,U_HTL_AccCard,U_HTL_AccBank`).catch((e) => {
+      check('fail', `Payment accounts on ${card}`, (e as Error).message);
+      return null;
+    });
+    if (!bp) continue;
+    if (!bp.U_HTL_AccMpesa && flag('--map-test-accounts')) {
+      await call('PATCH', `BusinessPartners(${q(card)})`, { U_HTL_AccMpesa: mpesa });
+      bp.U_HTL_AccMpesa = mpesa;
+      check('ok', `Mapped U_HTL_AccMpesa = ${mpesa} on ${card}`, '--map-test-accounts');
+    }
+    check(bp.U_HTL_AccMpesa ? 'ok' : 'warn', `Payment accounts on ${card}`, `cash ${bp.U_HTL_AccCash || '-'}, M-Pesa ${bp.U_HTL_AccMpesa || '-'}, card ${bp.U_HTL_AccCard || '-'}, bank ${bp.U_HTL_AccBank || '-'}`);
+    if (!bp.U_HTL_AccMpesa) need(`Map the M-Pesa account on customer ${card} (U_HTL_AccMpesa), or run with --map-test-accounts`);
+  }
   if (posCustomer && d.posItem) {
     const amount = money(cents(d.posItem.unitNet) * 2n + pct(cents(d.posItem.unitNet) * 2n, 16n) + pct(cents(d.posItem.unitNet) * 2n, 2n));
     await postAndVerify('M-Pesa receipt for the POS sale, applied to it', {
@@ -536,7 +553,7 @@ async function main() {
       externalRef: `TEST-K1-RCT-${RUN_ID}`,
       attempts: 1,
       property: PROPERTY,
-      payload: { receiptNumber: `TEST-K1-RCT-${RUN_ID}`, cardCode: posCustomer, docDate: date, transferAccount: mpesa, transferSum: amount, transferReference: `TESTPOS${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-POS-${RUN_ID}`, amount }] },
+      payload: { receiptNumber: `TEST-K1-RCT-${RUN_ID}`, cardCode: posCustomer, docDate: date, method: "MPESA", transferSum: amount, transferReference: `TESTPOS${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-POS-${RUN_ID}`, amount }] },
     }, cents(amount));
   } else check('skip', 'POS M-Pesa receipt', 'no POS sale');
   if (d.folioCustomer && folioTotal != null) {
@@ -547,7 +564,7 @@ async function main() {
       externalRef: `TEST-K1-RCT-M-${RUN_ID}`,
       attempts: 1,
       property: PROPERTY,
-      payload: { receiptNumber: `TEST-K1-RCT-M-${RUN_ID}`, cardCode: d.folioCustomer, docDate: date, folioNumber: folioUdf ? `TEST-F-${RUN_ID}` : null, transferAccount: mpesa, transferSum: money(amount), transferReference: `TESTMPESA${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-INV-${RUN_ID}`, amount: money(amount) }] },
+      payload: { receiptNumber: `TEST-K1-RCT-M-${RUN_ID}`, cardCode: d.folioCustomer, docDate: date, folioNumber: folioUdf ? `TEST-F-${RUN_ID}` : null, method: "MPESA", transferSum: money(amount), transferReference: `TESTMPESA${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-INV-${RUN_ID}`, amount: money(amount) }] },
     }, amount);
   } else check('skip', 'Folio M-Pesa receipt', 'no folio invoice');
 }
@@ -669,6 +686,24 @@ async function createUdfs(d: Discovery) {
         check('ok', `Created U_${def.Name} on ${table}`);
       } catch (e) {
         check('fail', `Create U_${def.Name} on ${table}`, (e as Error).message);
+      }
+    }
+  }
+  // Customer master: the G/L account per payment method (the worker reads these).
+  for (const [name, label] of [['HTL_AccCash', 'cash'], ['HTL_AccMpesa', 'M-Pesa'], ['HTL_AccCard', 'card'], ['HTL_AccBank', 'bank transfer']]) {
+    if (d.udfs.OCRD?.includes(name)) continue;
+    try {
+      await call('POST', 'UserFieldsMD', { TableName: 'OCRD', Name: name, Description: `Hotel app ${label} G/L account`, Type: 'db_Alpha', Size: 15, EditSize: 15, LinkedSystemObject: 'ulChartOfAccounts' });
+      (d.udfs.OCRD ??= []).push(name);
+      check('ok', `Created U_${name} on OCRD (customer master)`);
+    } catch (e) {
+      // Older SL versions reject LinkedSystemObject; a plain text field works the same for the worker.
+      try {
+        await call('POST', 'UserFieldsMD', { TableName: 'OCRD', Name: name, Description: `Hotel app ${label} G/L account`, Type: 'db_Alpha', Size: 15, EditSize: 15 });
+        (d.udfs.OCRD ??= []).push(name);
+        check('ok', `Created U_${name} on OCRD (customer master, plain text)`);
+      } catch (e2) {
+        check('fail', `Create U_${name} on OCRD`, `${(e as Error).message} / ${(e2 as Error).message}`);
       }
     }
   }

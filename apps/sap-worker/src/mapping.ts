@@ -26,7 +26,11 @@ export interface MappedDocument {
   body: Record<string, unknown>;
   /** Invoices this payment settles, by the app's external ref; the worker turns them into SAP DocEntries. */
   applyTo?: Array<{ invoiceRef: string; amount: number }>;
+  /** No G/L account in the event: the worker takes it from the customer master for this payment method. */
+  accountFrom?: { method: PaymentMethod; field: 'CashAccount' | 'TransferAccount' };
 }
+
+export type PaymentMethod = 'CASH' | 'MPESA' | 'CARD' | 'BANK';
 
 interface InvoiceLine {
   itemCode: string;
@@ -140,6 +144,12 @@ interface PaymentPayload {
   transferReference?: string;
   /** Settle these invoices (app external refs) instead of leaving the receipt on account. */
   appliesTo?: Array<{ invoiceRef: string; amount: string }>;
+  /**
+   * How the guest paid. When cashAccount / transferAccount is not given, the
+   * worker reads the account for this method from the customer master
+   * (U_HTL_AccCash / U_HTL_AccMpesa / U_HTL_AccCard / U_HTL_AccBank).
+   */
+  method?: PaymentMethod;
 }
 
 function mapPayment(job: ClaimedJob): MappedDocument {
@@ -166,7 +176,20 @@ function mapPayment(job: ClaimedJob): MappedDocument {
     ...(p.appliesTo?.length
       ? { applyTo: p.appliesTo.map((a, i) => ({ invoiceRef: a.invoiceRef, amount: num(a.amount, `appliesTo[${i}].amount`) })) }
       : {}),
+    ...accountFrom(p),
   };
+}
+
+function accountFrom(p: PaymentPayload): Pick<MappedDocument, 'accountFrom'> {
+  if (p.cashSum && !p.cashAccount) {
+    if (p.method && p.method !== 'CASH') throw new MappingError(`cashSum with method ${p.method}`);
+    return { accountFrom: { method: 'CASH', field: 'CashAccount' } };
+  }
+  if (p.transferSum && !p.transferAccount) {
+    if (!p.method || p.method === 'CASH') throw new MappingError('transferSum without transferAccount needs method MPESA, CARD or BANK');
+    return { accountFrom: { method: p.method, field: 'TransferAccount' } };
+  }
+  return {};
 }
 
 export function mapJob(job: ClaimedJob): MappedDocument {

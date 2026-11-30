@@ -209,6 +209,29 @@ describe('mapping', () => {
     ]);
   });
 
+  it('takes the payment account from the customer master when the event names only the method', async () => {
+    const created: Array<Record<string, unknown>> = [];
+    const sl = {
+      findByExtRef: async () => null,
+      salesBom: async () => null,
+      customerPaymentAccount: async (card: string, method: string) => (card === 'C0005' && method === 'MPESA' ? '11143008' : null),
+      create: async (_e: string, body: Record<string, unknown>) => (created.push(body), { DocEntry: 1, DocNum: 1 }),
+    } as unknown as ServiceLayerClient;
+    const job = (card: string): ClaimedJob => ({
+      id: 'j',
+      eventType: 'INCOMING_PAYMENT',
+      externalRef: `R-${card}`,
+      attempts: 1,
+      property: { code: 'K1', sapBranchId: 1, sapDimension1: '' },
+      payload: { receiptNumber: 'R', cardCode: card, docDate: '2026-11-30', method: 'MPESA', transferSum: '100.00' },
+    });
+    expect(await processJob(job('C0005'), sl)).toMatchObject({ outcome: 'posted' });
+    expect(created[0]).toMatchObject({ TransferAccount: '11143008', TransferSum: 100 });
+    const missing = await processJob(job('C0039'), sl);
+    expect(missing).toMatchObject({ outcome: 'failed', retryable: false });
+    expect((missing as { error: string }).error).toMatch(/U_HTL_AccMpesa/);
+  });
+
   it('escapes OData string literals', () => {
     expect(odataString("K1'X")).toBe("'K1''X'");
   });

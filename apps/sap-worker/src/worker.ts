@@ -1,6 +1,6 @@
 import type { CloudQueue, JobResult } from './cloud-client';
 import { ClaimedJob, mapJob, MappingError } from './mapping';
-import { SapError, ServiceLayerClient } from './service-layer-client';
+import { PAYMENT_ACCOUNT_FIELD, SapError, ServiceLayerClient } from './service-layer-client';
 
 export interface Logger {
   info(msg: string, meta?: Record<string, unknown>): void;
@@ -73,6 +73,16 @@ export async function processJob(job: ClaimedJob, sl: ServiceLayerClient): Promi
         allocations.push({ DocEntry: invoice.DocEntry, InvoiceType: 'it_Invoice', SumApplied: a.amount });
       }
       mapped.body.PaymentInvoices = allocations;
+    }
+    if (mapped.accountFrom) {
+      const cardCode = String(mapped.body.CardCode);
+      const { method, field } = mapped.accountFrom;
+      const account = await sl.customerPaymentAccount(cardCode, method);
+      if (!account) {
+        // Permanent until someone maps it in SAP and replays the job.
+        throw new MappingError(`Customer ${cardCode} has no ${method} account: set ${PAYMENT_ACCOUNT_FIELD[method]} on the customer in SAP, then replay`);
+      }
+      mapped.body[field] = account;
     }
     const existing = await sl.findByExtRef(mapped.entity, job.externalRef);
     if (existing) {
