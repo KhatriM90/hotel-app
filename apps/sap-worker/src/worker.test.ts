@@ -117,6 +117,34 @@ describe('SAP integration worker against the Service Layer mock', () => {
     expect(state.requests.filter((r) => r.path.endsWith('/Login'))).toHaveLength(2);
   });
 
+  it('applies a receipt to its invoice by the invoice external ref, and waits if the invoice is not posted yet', async () => {
+    const payment = (ref: string): ClaimedJob => ({
+      id: `job-${ref}`,
+      eventType: 'INCOMING_PAYMENT',
+      externalRef: ref,
+      attempts: 1,
+      property: { code: 'K1', sapBranchId: 1, sapDimension1: '' },
+      payload: {
+        receiptNumber: ref,
+        cardCode: 'C0005',
+        docDate: '2026-11-30',
+        transferAccount: '11143008',
+        transferSum: '300.00',
+        appliesTo: [{ invoiceRef: 'SW-INV-000020', amount: '300.00' }],
+      },
+    });
+    const early = await processJob(payment('K1-RCT-1'), sl);
+    expect(early).toMatchObject({ outcome: 'failed', retryable: true });
+    expect(state.documents.IncomingPayments ?? []).toHaveLength(0);
+
+    const inv = await processJob(invoiceJob('SW-INV-000020'), sl);
+    const paid = await processJob(payment('K1-RCT-1'), sl);
+    expect(paid.outcome).toBe('posted');
+    expect(state.documents.IncomingPayments[0].PaymentInvoices).toEqual([
+      { DocEntry: (inv as { docEntry: number }).docEntry, InvoiceType: 'it_Invoice', SumApplied: 300 },
+    ]);
+  });
+
   it('refuses to post without a configured SAP branch (SAP-13)', async () => {
     const job = invoiceJob('SW-INV-000007', { property: { code: 'SW', sapBranchId: null, sapDimension1: 'SW' } });
     const result = await processJob(job, sl);

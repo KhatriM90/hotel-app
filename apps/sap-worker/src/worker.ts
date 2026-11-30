@@ -64,6 +64,16 @@ export async function processJob(job: ClaimedJob, sl: ServiceLayerClient): Promi
     if (Array.isArray(mapped.body.DocumentLines)) {
       mapped.body.DocumentLines = await withSalesBomComponents(mapped.body.DocumentLines as DocLine[], sl);
     }
+    if (mapped.applyTo) {
+      const allocations = [];
+      for (const a of mapped.applyTo) {
+        const invoice = await sl.findByExtRef('Invoices', a.invoiceRef);
+        // The invoice's own job may simply not have run yet: retry later rather than post unallocated.
+        if (!invoice) return { outcome: 'failed', error: `Invoice ${a.invoiceRef} is not in SAP yet`, retryable: true };
+        allocations.push({ DocEntry: invoice.DocEntry, InvoiceType: 'it_Invoice', SumApplied: a.amount });
+      }
+      mapped.body.PaymentInvoices = allocations;
+    }
     const existing = await sl.findByExtRef(mapped.entity, job.externalRef);
     if (existing) {
       return { outcome: 'posted', docEntry: existing.DocEntry, docNum: existing.DocNum, alreadyExisted: true };

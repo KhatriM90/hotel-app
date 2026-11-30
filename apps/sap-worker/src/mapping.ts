@@ -24,6 +24,8 @@ export class MappingError extends Error {
 export interface MappedDocument {
   entity: 'Invoices' | 'CreditNotes' | 'IncomingPayments';
   body: Record<string, unknown>;
+  /** Invoices this payment settles, by the app's external ref; the worker turns them into SAP DocEntries. */
+  applyTo?: Array<{ invoiceRef: string; amount: number }>;
 }
 
 interface InvoiceLine {
@@ -136,6 +138,8 @@ interface PaymentPayload {
   transferAccount?: string;
   transferSum?: string;
   transferReference?: string;
+  /** Settle these invoices (app external refs) instead of leaving the receipt on account. */
+  appliesTo?: Array<{ invoiceRef: string; amount: string }>;
 }
 
 function mapPayment(job: ClaimedJob): MappedDocument {
@@ -157,8 +161,11 @@ function mapPayment(job: ClaimedJob): MappedDocument {
             TransferReference: p.transferReference,
           }
         : {}),
-      // Invoice allocation (PaymentInvoices) and on-account deposits (SAP-05/06/19) arrive with billing.
+      // On-account deposits (SAP-06/19) arrive with billing; invoice allocation is resolved by the worker.
     },
+    ...(p.appliesTo?.length
+      ? { applyTo: p.appliesTo.map((a, i) => ({ invoiceRef: a.invoiceRef, amount: num(a.amount, `appliesTo[${i}].amount`) })) }
+      : {}),
   };
 }
 

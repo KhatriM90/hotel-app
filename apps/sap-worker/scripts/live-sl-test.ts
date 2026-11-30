@@ -524,35 +524,32 @@ async function main() {
     }, gross)).total;
   } else check('skip', 'Folio invoice', `missing ${[!d.roomItem && 'room item', !d.folioCustomer && 'folio customer', !d.levyExpense && 'levy expense code'].filter(Boolean).join(', ')}`);
 
-  // c) Payments (on account; invoice allocation is not built yet).
-  if (d.cashAccount && posCustomer) {
-    const amount = d.posItem ? money(cents(d.posItem.unitNet) * 2n + pct(cents(d.posItem.unitNet) * 2n, 16n) + pct(cents(d.posItem.unitNet) * 2n, 2n)) : '2100.00';
-    await postAndVerify('Cash payment for the POS sale (incoming payment)', {
-      id: `live-paycash-${RUN_ID}`,
+  // c) Payments. Cash sales need no receipt: each outlet customer's control account IS
+  //    that outlet's cash-in-hand account, so the invoice already debits cash.
+  //    M-Pesa is received to 11143008 LIPA NA MPESA and applied to the invoice.
+  const mpesa = env('SL_TEST_MPESA_ACCOUNT') ?? '11143008';
+  if (posCustomer && d.posItem) {
+    const amount = money(cents(d.posItem.unitNet) * 2n + pct(cents(d.posItem.unitNet) * 2n, 16n) + pct(cents(d.posItem.unitNet) * 2n, 2n));
+    await postAndVerify('M-Pesa receipt for the POS sale, applied to it', {
+      id: `live-paypos-${RUN_ID}`,
       eventType: 'INCOMING_PAYMENT',
       externalRef: `TEST-K1-RCT-${RUN_ID}`,
       attempts: 1,
       property: PROPERTY,
-      payload: { receiptNumber: `TEST-K1-RCT-${RUN_ID}`, cardCode: posCustomer, docDate: date, cashAccount: d.cashAccount.code, cashSum: amount },
+      payload: { receiptNumber: `TEST-K1-RCT-${RUN_ID}`, cardCode: posCustomer, docDate: date, transferAccount: mpesa, transferSum: amount, transferReference: `TESTPOS${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-POS-${RUN_ID}`, amount }] },
     }, cents(amount));
-  } else check('skip', 'Cash payment', d.cashAccount ? 'no POS customer' : 'no cash account');
-  if (d.transferAccount && d.folioCustomer) {
-    // Pay what SAP actually booked for the folio (it rounds the document to whole shillings).
-    const amount = folioTotal != null ? cents(folioTotal.toFixed(2)) : roomGross;
-    // Several M-Pesa accounts exist and some are inactive: try them in turn, stopping at the first that is not inactive.
-    const candidates = [...new Set([env('SL_TEST_MPESA_ACCOUNT'), '11143008', '11101024', '11101025', '11101119', d.transferAccount.code].filter(Boolean) as string[])];
-    for (const account of candidates) {
-      const r = await postAndVerify(`M-Pesa payment via ${account} (incoming payment, transfer)`, {
-        id: `live-paympesa-${RUN_ID}`,
-        eventType: 'INCOMING_PAYMENT',
-        externalRef: `TEST-K1-RCT-M-${RUN_ID}`,
-        attempts: 1,
-        property: PROPERTY,
-        payload: { receiptNumber: `TEST-K1-RCT-M-${RUN_ID}`, cardCode: d.folioCustomer, docDate: date, folioNumber: folioUdf ? `TEST-F-${RUN_ID}` : null, transferAccount: account, transferSum: money(amount), transferReference: `TESTMPESA${RUN_ID.slice(-6)}` },
-      }, amount);
-      if (!r.error || !/inactive|-2028|not found/i.test(r.error)) break;
-    }
-  } else check('skip', 'M-Pesa payment', d.transferAccount ? 'no folio customer' : 'no M-Pesa account found');
+  } else check('skip', 'POS M-Pesa receipt', 'no POS sale');
+  if (d.folioCustomer && folioTotal != null) {
+    const amount = cents(folioTotal.toFixed(2)); // what SAP booked (it rounds to whole shillings)
+    await postAndVerify('M-Pesa receipt for the room folio, applied to it', {
+      id: `live-paympesa-${RUN_ID}`,
+      eventType: 'INCOMING_PAYMENT',
+      externalRef: `TEST-K1-RCT-M-${RUN_ID}`,
+      attempts: 1,
+      property: PROPERTY,
+      payload: { receiptNumber: `TEST-K1-RCT-M-${RUN_ID}`, cardCode: d.folioCustomer, docDate: date, folioNumber: folioUdf ? `TEST-F-${RUN_ID}` : null, transferAccount: mpesa, transferSum: money(amount), transferReference: `TESTMPESA${RUN_ID.slice(-6)}`, appliesTo: [{ invoiceRef: `TEST-K1-INV-${RUN_ID}`, amount: money(amount) }] },
+    }, amount);
+  } else check('skip', 'Folio M-Pesa receipt', 'no folio invoice');
 }
 
 const ENTITY_FOR: Record<string, string> = { AR_INVOICE: 'Invoices', AR_CREDIT_NOTE: 'CreditNotes', INCOMING_PAYMENT: 'IncomingPayments' };
@@ -607,6 +604,12 @@ async function postAndVerify(name: string, job: ClaimedJob, expectedTotal: bigin
       console.log(`         journal ${je.JdtNum}:`);
       for (const l of entry.journal as any[]) console.log(`           ${String(l.Account).padEnd(14)} ${l.ShortName !== l.Account ? String(l.ShortName).padEnd(12) : ''.padEnd(12)} Dr ${fmt(l.Debit).padStart(10)}  Cr ${fmt(l.Credit).padStart(10)}  ${l.Dim1 ?? ''}/${l.Dim2 ?? ''}`);
     }
+  }
+  for (const a of ((job.payload as { appliesTo?: Array<{ invoiceRef: string }> }).appliesTo ?? [])) {
+    const ref = await sl.findByExtRef('Invoices', a.invoiceRef);
+    const inv = ref ? await get(`Invoices(${ref.DocEntry})?$select=DocNum,DocTotal,PaidToDate,DocumentStatus`) : null;
+    const closed = inv?.DocumentStatus === 'bost_Close';
+    check(closed ? 'ok' : 'warn', `  invoice ${inv?.DocNum ?? a.invoiceRef} after receipt`, inv ? `${inv.DocumentStatus}, paid ${fmt(inv.PaidToDate)} of ${fmt(inv.DocTotal)}` : 'not found');
   }
   return { total: Number(total) };
 }
