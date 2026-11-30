@@ -14,6 +14,40 @@ export const jsonLogger: Logger = {
   error: (msg, meta) => console.error(JSON.stringify({ level: 'error', msg, ...meta, t: new Date().toISOString() })),
 };
 
+type DocLine = Record<string, unknown> & { ItemCode: string; Quantity: number; WarehouseCode?: string };
+
+/**
+ * Sales BOMs: left to itself, the Service Layer expands a sales BOM from the
+ * branch default warehouse and without the line's dimensions, so stock leaves the
+ * wrong store and COGS accounts that need Dimension 2 reject the document.
+ * Send the components ourselves instead: BOM quantity x sold quantity, from the
+ * BOM line's warehouse (else the parent's), with the parent's tax and dimensions.
+ */
+export async function withSalesBomComponents(lines: DocLine[], sl: Pick<ServiceLayerClient, 'salesBom'>): Promise<DocLine[]> {
+  const out: DocLine[] = [];
+  for (const line of lines) {
+    const bom = await sl.salesBom(line.ItemCode);
+    if (!bom || bom.length === 0) {
+      out.push(line);
+      continue;
+    }
+    out.push({ ...line, TreeType: 'iSalesTree' });
+    for (const c of bom) {
+      out.push({
+        ItemCode: c.itemCode,
+        TreeType: 'iIngredient',
+        // Quantities, not money: 6 dp is SAP's quantity precision ceiling.
+        Quantity: Number((c.quantity * line.Quantity).toFixed(6)),
+        ...(c.warehouse || line.WarehouseCode ? { WarehouseCode: c.warehouse || line.WarehouseCode } : {}),
+        ...(line.TaxCode ? { TaxCode: line.TaxCode } : {}),
+        ...(line.CostingCode ? { CostingCode: line.CostingCode } : {}),
+        ...(line.CostingCode2 ? { CostingCode2: line.CostingCode2 } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * Posts one job exactly once (SAP-11, SAP-20, SAP-AT04):
  * 1. map the event (mapping errors are permanent until corrected and replayed);
@@ -24,6 +58,9 @@ export const jsonLogger: Logger = {
 export async function processJob(job: ClaimedJob, sl: ServiceLayerClient): Promise<JobResult> {
   try {
     const mapped = mapJob(job);
+    if (Array.isArray(mapped.body.DocumentLines)) {
+      mapped.body.DocumentLines = await withSalesBomComponents(mapped.body.DocumentLines as DocLine[], sl);
+    }
     const existing = await sl.findByExtRef(mapped.entity, job.externalRef);
     if (existing) {
       return { outcome: 'posted', docEntry: existing.DocEntry, docNum: existing.DocNum, alreadyExisted: true };

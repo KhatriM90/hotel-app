@@ -31,6 +31,13 @@ export interface SapDocumentRef {
   DocNum: number | null;
 }
 
+export interface SalesBomComponent {
+  itemCode: string;
+  quantity: number;
+  /** Warehouse set on the BOM line; null means "same as the parent line". */
+  warehouse: string | null;
+}
+
 /** OData string literal: single quotes doubled. */
 export function odataString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
@@ -70,6 +77,27 @@ export class ServiceLayerClient {
     return body.value[0] ?? null;
   }
 
+  private readonly bomCache = new Map<string, SalesBomComponent[] | null>();
+
+  /** Components of a sales BOM, or null when the item is not one. Cached for the worker's lifetime. */
+  async salesBom(itemCode: string): Promise<SalesBomComponent[] | null> {
+    if (this.bomCache.has(itemCode)) return this.bomCache.get(itemCode)!;
+    let result: SalesBomComponent[] | null = null;
+    try {
+      const tree = (await this.call('GET', `ProductTrees(${odataString(itemCode)})?$select=TreeType,ProductTreeLines`)) as {
+        TreeType: string;
+        ProductTreeLines: Array<{ ItemCode: string; Quantity: number; Warehouse: string | null }>;
+      };
+      if (tree.TreeType === 'iSalesTree') {
+        result = tree.ProductTreeLines.map((c) => ({ itemCode: c.ItemCode, quantity: c.Quantity, warehouse: c.Warehouse || null }));
+      }
+    } catch (err) {
+      if (!(err instanceof SapError) || err.status !== 404) throw err; // no BOM for this item
+    }
+    this.bomCache.set(itemCode, result);
+    return result;
+  }
+
   async create(entity: string, document: Record<string, unknown>): Promise<SapDocumentRef> {
     const created = (await this.call('POST', entity, document)) as SapDocumentRef;
     return { DocEntry: created.DocEntry, DocNum: created.DocNum ?? null };
@@ -93,6 +121,8 @@ export class ServiceLayerClient {
         method,
         headers: {
           'content-type': 'application/json',
+          // Service Layer pages at 20 rows by default, even with $top.
+          ...(method === 'GET' ? { prefer: 'odata.maxpagesize=500' } : {}),
           ...(this.cookie ? { cookie: this.cookie } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

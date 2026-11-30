@@ -30,8 +30,17 @@ interface InvoiceLine {
   itemCode: string;
   description?: string;
   quantity: string;
-  unitPriceInclTax: string;
+  /** Price including VAT only. Use unitPriceExclTax instead when the line carries a levy. */
+  unitPriceInclTax?: string;
+  /** Net unit price; SAP adds VAT and the levy on top. */
+  unitPriceExclTax?: string;
   taxCode?: string;
+  /**
+   * Catering levy (BIL-16): booked the way the client's SAP does it, as a
+   * line-level additional expense ("freight") at 2% of the line net, with its
+   * own tax group (X0), not as an extra item line.
+   */
+  levy?: { expenseCode: number; amount: string; taxCode: string } | null;
   warehouseCode?: string;
   revenueCentre: string;
   /** Outlet's SAP Dimension 2 code (max 8 chars); falls back to the revenue centre. */
@@ -67,6 +76,18 @@ function branch(job: ClaimedJob): number {
   return job.property.sapBranchId;
 }
 
+function dimension2(l: InvoiceLine): Record<string, string> {
+  const code = l.dimension2Code ?? l.revenueCentre;
+  return code ? { CostingCode2: code } : {};
+}
+
+function price(l: InvoiceLine, i: number): Record<string, number> {
+  if (l.unitPriceExclTax != null) return { UnitPrice: num(l.unitPriceExclTax, `lines[${i}].unitPriceExclTax`) };
+  if (l.levy) throw new MappingError(`lines[${i}] has a levy, so it needs unitPriceExclTax`);
+  if (l.unitPriceInclTax == null) throw new MappingError(`lines[${i}] has no unit price`);
+  return { PriceAfterVAT: num(l.unitPriceInclTax, `lines[${i}].unitPriceInclTax`) };
+}
+
 function mapInvoice(job: ClaimedJob, entity: 'Invoices' | 'CreditNotes'): MappedDocument {
   const p = job.payload as unknown as InvoicePayload;
   if (!p.cardCode || !p.docDate || !Array.isArray(p.lines) || p.lines.length === 0) {
@@ -87,11 +108,19 @@ function mapInvoice(job: ClaimedJob, entity: 'Invoices' | 'CreditNotes'): Mapped
         ItemCode: l.itemCode,
         ...(l.description ? { ItemDescription: l.description.slice(0, 100) } : {}),
         Quantity: num(l.quantity, `lines[${i}].quantity`),
-        PriceAfterVAT: num(l.unitPriceInclTax, `lines[${i}].unitPriceInclTax`),
+        ...price(l, i),
         ...(l.taxCode && l.taxCode !== 'TBC' ? { TaxCode: l.taxCode } : {}),
         ...(l.warehouseCode ? { WarehouseCode: l.warehouseCode } : {}),
-        CostingCode: job.property.sapDimension1, // Dimension 1 = property (SAP-15)
-        CostingCode2: l.dimension2Code ?? l.revenueCentre, // Dimension 2 = outlet (SAP-15)
+        // Dimension 1 = property (SAP-15). The client's K1 company leaves it empty, so it is optional.
+        ...(job.property.sapDimension1 ? { CostingCode: job.property.sapDimension1 } : {}),
+        ...dimension2(l), // Dimension 2 = outlet (SAP-15)
+        ...(l.levy
+          ? {
+              DocumentLineAdditionalExpenses: [
+                { ExpenseCode: l.levy.expenseCode, LineTotal: num(l.levy.amount, `lines[${i}].levy.amount`), TaxCode: l.levy.taxCode },
+              ],
+            }
+          : {}),
       })),
     },
   };
