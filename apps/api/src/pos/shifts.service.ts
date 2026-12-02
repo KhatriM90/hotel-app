@@ -125,6 +125,62 @@ export class PosShiftsService {
     });
   }
 
+  /**
+   * What the caller sold at this outlet: in their open shift here, or, with no
+   * shift open (M-PESA and card need none), in the outlet's latest trading day.
+   * No split by tender, so a cash count stays blind (POS-13). Managers also see
+   * everyone's bills and total for that day.
+   */
+  async mySales(propertyId: string, outletCode: string) {
+    return this.db.tx(async (q) => {
+      const outlet = await outletByCode(q, propertyId, outletCode);
+      const { rows: [shift] } = await q.query<{ number: string; openedAt: string }>(
+        `SELECT number, opened_at AS "openedAt" FROM cashier_shifts
+          WHERE property_id = $1 AND outlet_id = $2 AND user_id = $3 AND status = 'open'`,
+        [propertyId, outlet.id, actorId()],
+      );
+      const { rows: [day] } = await q.query<{ date: string | null }>(
+        'SELECT max(business_date)::text AS date FROM pos_outlet_days WHERE outlet_id = $1',
+        [outlet.id],
+      );
+      const where = shift ? 'c.closed_at >= $3::timestamptz' : 'c.business_date = $3::date';
+      const args = [outlet.id, actorId(), shift ? shift.openedAt : day.date];
+      const { rows: bills } = await q.query<{ total: string }>(
+        `SELECT c.id, c.number, c.settlement, c.closed_at AS "closedAt", tot.total::text AS total, ${SAP_STATUS_SQL}
+           FROM pos_checks c JOIN pos_check_totals tot ON tot.check_id = c.id
+          WHERE c.outlet_id = $1 AND c.closed_by = $2 AND c.status = 'closed' AND ${where} ORDER BY c.closed_at DESC`,
+        args,
+      );
+      const { rows: items } = await q.query(
+        `SELECT l.name, sum(l.quantity)::float8 AS quantity, sum(l.amount)::numeric(18,2)::text AS amount
+           FROM pos_check_lines l JOIN pos_checks c ON c.id = l.check_id
+          WHERE c.outlet_id = $1 AND c.closed_by = $2 AND c.status = 'closed' AND ${where}
+            AND l.status NOT IN ('cancelled', 'wasted')
+          GROUP BY l.name ORDER BY sum(l.amount) DESC, l.name`,
+        args,
+      );
+      let staff: unknown[] | undefined;
+      if (hasPermission(requestContext.get()?.user?.roles ?? [], 'pos.report')) {
+        ({ rows: staff } = await q.query(
+          `SELECT u.display_name AS name, count(*)::int AS bills, sum(tot.total)::numeric(18,2)::text AS total
+             FROM pos_checks c JOIN pos_check_totals tot ON tot.check_id = c.id JOIN users u ON u.id = c.closed_by
+            WHERE c.outlet_id = $1 AND c.status = 'closed' AND c.business_date = $2::date
+            GROUP BY u.id, u.display_name ORDER BY u.display_name`,
+          [outlet.id, day.date],
+        ));
+      }
+      return {
+        shiftNumber: shift?.number ?? null,
+        since: shift?.openedAt ?? null,
+        businessDate: day.date,
+        total: Money.sum(bills.map((b) => Money.of(b.total))).toString(),
+        bills,
+        items,
+        ...(staff ? { staff } : {}),
+      };
+    });
+  }
+
   async movement(propertyId: string, input: CashMovementInput) {
     return this.db.tx(async (q) => {
       const shift = await this.ownOpen(q, propertyId);
