@@ -232,6 +232,18 @@ describe('mapping', () => {
     expect((missing as { error: string }).error).toMatch(/U_HTL_AccMpesa/);
   });
 
+  it('remembers a mapped payment account, but reads an unmapped one again so a replay sees the correction', async () => {
+    const client = new ServiceLayerClient({ baseUrl: 'http://x', companyDb: 'X', username: 'u', password: 'p', timeoutMs: 1000 });
+    let mapped: string | null = null;
+    let reads = 0;
+    (client as unknown as { call: () => Promise<unknown> }).call = async () => ((reads += 1), { U_HTL_AccMpesa: mapped });
+    expect(await client.customerPaymentAccount('C1747', 'MPESA')).toBeNull();
+    mapped = '11143008';
+    expect(await client.customerPaymentAccount('C1747', 'MPESA')).toBe('11143008');
+    expect(await client.customerPaymentAccount('C1747', 'MPESA')).toBe('11143008');
+    expect(reads).toBe(2);
+  });
+
   it('escapes OData string literals', () => {
     expect(odataString("K1'X")).toBe("'K1''X'");
   });

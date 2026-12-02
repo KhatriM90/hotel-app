@@ -154,6 +154,10 @@ export class Api {
   outbox(code: string) {
     return this.request<OutboxEvent[]>(`/properties/${encodeURIComponent(code)}/integration/sap/outbox`);
   }
+  /** Sends a refused SAP posting again, after the cause was corrected in SAP (SAP-AT06). */
+  replaySap(code: string, id: string, reason: string) {
+    return this.request<OutboxEvent>(`/properties/${encodeURIComponent(code)}/integration/sap/outbox/${id}/replay`, { method: 'POST', body: JSON.stringify({ reason }) });
+  }
 }
 
 export const api = new Api();

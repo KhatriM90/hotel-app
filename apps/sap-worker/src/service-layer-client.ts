@@ -124,7 +124,10 @@ export class ServiceLayerClient {
       hit = { at: Date.now(), accounts: bp };
       this.accountCache.set(cardCode, hit);
     }
-    return hit.accounts[PAYMENT_ACCOUNT_FIELD[method]] || null;
+    const account = hit.accounts[PAYMENT_ACCOUNT_FIELD[method]] || null;
+    // Unmapped is about to be corrected in SAP and replayed: read it afresh next time.
+    if (!account) this.accountCache.delete(cardCode);
+    return account;
   }
 
   private readonly uomCache = new Map<string, number | null>();

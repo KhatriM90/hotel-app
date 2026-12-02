@@ -160,14 +160,23 @@ function Outlets({ property }: { property: Property }) {
   );
 }
 
-function Integration({ property }: { property: Property }) {
+function Integration({ property, canRetry }: { property: Property; canRetry: boolean }) {
   const [events, setEvents] = useState<OutboxEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setEvents(null);
+  const load = useCallback(() => {
     setError(null);
     api.outbox(property.code).then(setEvents, (e: ApiError) => setError(e.message));
   }, [property.code]);
+  useEffect(() => {
+    setEvents(null);
+    load();
+  }, [load]);
+  const retry = (e: OutboxEvent) => {
+    const reason = window.prompt(`Send ${e.externalRef} to SAP again. What was corrected?`, 'Mapping corrected in SAP');
+    if (reason === null) return;
+    if (reason.trim().length < 5) return setError('Give a reason of at least 5 characters');
+    api.replaySap(property.code, e.id, reason.trim()).then(load, (x: ApiError) => setError(x.message));
+  };
   return (
     <>
       <h1>SAP postings · {property.name}</h1>
@@ -175,17 +184,18 @@ function Integration({ property }: { property: Property }) {
       {events && (
         <table className="ys-table">
           <thead>
-            <tr><th>Reference</th><th>Type</th><th>Status</th><th>Attempts</th><th>SAP doc</th><th>Last error</th></tr>
+            <tr><th>Reference</th><th>Type</th><th>Status</th><th>Attempts</th><th>SAP doc</th><th>Last error</th>{canRetry && <th />}</tr>
           </thead>
           <tbody>
             {events.length === 0 && (
-              <tr><td colSpan={6} className="ys-muted">Nothing queued.</td></tr>
+              <tr><td colSpan={canRetry ? 7 : 6} className="ys-muted">Nothing queued.</td></tr>
             )}
             {events.map((e) => (
               <tr key={e.id}>
                 <td>{e.externalRef}</td><td>{e.eventType}</td>
                 <td><span className={`ys-badge ${e.status}`}>{e.status}</span></td>
                 <td>{e.attempts}</td><td>{e.sapDocNum ?? '—'}</td><td>{e.lastError ?? ''}</td>
+                {canRetry && <td>{(e.status === 'dead' || e.status === 'failed') && <button onClick={() => retry(e)}>Send again</button>}</td>}
               </tr>
             ))}
           </tbody>
@@ -276,7 +286,7 @@ export function App() {
         <main className="ys-main">
           {page === 'overview' && <Overview properties={properties} />}
           {page === 'outlets' && property && <Outlets property={property} />}
-          {page === 'integration' && property && <Integration property={property} />}
+          {page === 'integration' && property && <Integration property={property} canRetry={hasPermission(me.roles, 'integration.manage')} />}
           {session && (
             <SessionContext.Provider value={session}>
               {page === 'desk' && <DashboardPage key={current} />}
