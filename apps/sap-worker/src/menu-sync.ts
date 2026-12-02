@@ -21,7 +21,7 @@ export interface MenuCloud {
 
 interface SapItem {
   ItemCode: string;
-  ItemName: string;
+  ItemName: string | null;
   ItemsGroupCode: number;
   InventoryItem: string;
   SalesVATGroup: string | null;
@@ -47,9 +47,11 @@ export async function readMenu(sl: Pick<ServiceLayerClient, 'list'>, cfg: MenuCo
   return items.flatMap((i) => {
     const group = wanted.get(i.ItemsGroupCode);
     const price = i.ItemPrices?.find((p) => p.PriceList === cfg.priceList)?.Price ?? 0;
-    if (!group || !(price > 0) || !SOLD_AT_STANDARD_VAT.has(i.SalesVATGroup ?? '')) return [];
+    const name = (i.ItemName ?? '').trim().slice(0, 120);
+    // SAP allows an item without a name; it cannot be shown on a menu and must not block the rest.
+    if (!group || !name || !(price > 0) || !SOLD_AT_STANDARD_VAT.has(i.SalesVATGroup ?? '')) return [];
     if (group.dishesOnly && i.InventoryItem === 'tYES') return [];
-    return [{ code: i.ItemCode, name: i.ItemName.trim().slice(0, 120), group: group.name, netPrice: price.toFixed(4) }];
+    return [{ code: i.ItemCode, name, group: group.name, netPrice: price.toFixed(4) }];
   });
 }
 
