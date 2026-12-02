@@ -119,6 +119,25 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
     await request(http).post('/api/integration/worker/customers').send({ startedAt: '2026-12-02T12:00:00.000Z', customers: [], last: true }).expect(401);
   });
 
+  it('hands out an invoice before the receipt queued in the same transaction', async () => {
+    const owner = await ownerClient();
+    try {
+      await owner.query(
+        `INSERT INTO integration_outbox (property_id, target, event_type, external_ref, payload, created_at)
+         SELECT p.id, 'SAP', v.t, v.r, '{}'::jsonb, now() FROM properties p,
+           (VALUES ('INCOMING_PAYMENT', 'ORDER-TEST-1-PAY-MPESA'), ('AR_INVOICE', 'ORDER-TEST-1'), ('INCOMING_PAYMENT', 'ORDER-TEST-2-PAY-CASH'), ('AR_INVOICE', 'ORDER-TEST-2')) AS v(t, r)
+          WHERE p.code = 'K1'`,
+      );
+      const mine = (await claim('hq-order', 50)).map((j) => j.externalRef).filter((r) => r.startsWith('ORDER-TEST'));
+      expect(mine).toEqual(['ORDER-TEST-1', 'ORDER-TEST-2', 'ORDER-TEST-1-PAY-MPESA', 'ORDER-TEST-2-PAY-CASH']);
+    } finally {
+      await owner.query(`UPDATE integration_outbox SET status = 'posted', sap_doc_entry = 1, claimed_by = NULL, claim_expires_at = NULL WHERE external_ref LIKE 'ORDER-TEST%'`);
+      // Hand back anything else this claim took, for the tests that follow.
+      await owner.query(`UPDATE integration_outbox SET status = 'pending', attempts = 0, claimed_by = NULL, claim_expires_at = NULL WHERE claimed_by = 'hq-order'`);
+      await owner.end();
+    }
+  });
+
   it('rejects the worker API without the worker token', async () => {
     await request(http).post('/api/integration/worker/claim').send({ workerId: 'hq-1' }).expect(401);
     await request(http)
