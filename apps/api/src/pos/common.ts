@@ -54,6 +54,22 @@ export async function outletById(q: Queryable, id: string): Promise<PosOutlet> {
   return rows[0];
 }
 
+/**
+ * Where a check's SAP documents stand: NULL when nothing was queued, 'failed'
+ * once any of them needs a person (dead letter), 'posted' when all are in SAP,
+ * otherwise 'waiting' (including automatic retries). `c` is pos_checks.
+ */
+export const SAP_STATUS_SQL = `
+  (SELECT CASE WHEN count(*) = 0 THEN NULL
+               WHEN bool_or(x.status = 'dead') THEN 'failed'
+               WHEN bool_and(x.status = 'posted') THEN 'posted'
+               ELSE 'waiting' END
+     FROM integration_outbox x
+    WHERE x.property_id = c.property_id
+      AND x.external_ref IN (c.number, c.number || '-PAY', c.number || '-PAY-MPESA', c.number || '-PAY-CARD',
+                             c.number || '-PAY-BANK_TRANSFER', c.number || '-PAY-OTHER')) AS "sapStatus",
+  (SELECT x.sap_doc_num FROM integration_outbox x WHERE x.property_id = c.property_id AND x.external_ref = c.number) AS "sapDocNum"`;
+
 /** Wall-clock time at the property, "YYYY-MM-DDTHH:MM:SS" (CFG-01 time zone). */
 export async function localNow(q: Queryable, propertyId: string): Promise<string> {
   const { rows } = await q.query<{ local: string }>(

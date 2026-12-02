@@ -14,7 +14,7 @@ import { requestContext } from '../db/request-context';
 import { ApprovalsService } from '../frontoffice/approvals.service';
 import { ApprovalInputT, conflict, isPgError, withSavepoint } from '../frontoffice/common';
 import { NumberingService } from '../numbering/numbering.service';
-import { actorId, event, inclusiveTaxes, localNow, outletByCode, outletById, PosOutlet } from './common';
+import { actorId, event, inclusiveTaxes, localNow, outletByCode, outletById, PosOutlet, SAP_STATUS_SQL } from './common';
 import { PosDaysService } from './days.service';
 import { PosMenuService } from './menu.service';
 import { PosPrintingService } from './printing.service';
@@ -135,7 +135,8 @@ export class PosChecksService {
                 u.display_name AS waiter, c.waiter_id AS "waiterId", rm.number AS "roomNumber", c.business_date AS "businessDate",
                 c.opened_at AS "openedAt", c.closed_at AS "closedAt", c.settlement, tot.total, tot.balance, tot.pending,
                 (SELECT count(*)::int FROM pos_check_lines l WHERE l.check_id = c.id AND l.status = 'draft') AS "unsentLines",
-                (SELECT count(*)::int FROM pos_check_lines l WHERE l.check_id = c.id AND l.status = 'ready') AS "readyLines"
+                (SELECT count(*)::int FROM pos_check_lines l WHERE l.check_id = c.id AND l.status = 'ready') AS "readyLines",
+                ${SAP_STATUS_SQL}
            FROM pos_checks c JOIN pos_check_totals tot ON tot.check_id = c.id
            JOIN users u ON u.id = c.waiter_id
            LEFT JOIN pos_tables t ON t.id = c.table_id
