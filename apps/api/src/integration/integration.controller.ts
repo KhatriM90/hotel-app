@@ -8,6 +8,7 @@ import { RequestContext } from '../db/request-context';
 import { Idempotent } from '../idempotency/idempotency';
 import { NumberingService } from '../numbering/numbering.service';
 import { JobResult, OutboxService, OutboxStatus } from './outbox.service';
+import { SapCustomersService } from './sap-customers.service';
 import { SapMenuService } from './sap-menu.service';
 
 const ClaimSchema = z.object({
@@ -45,6 +46,21 @@ const MenuSchema = z.object({
     .max(5000),
 });
 
+const CustomersSchema = z.object({
+  startedAt: z.string().datetime(),
+  last: z.boolean(),
+  customers: z
+    .array(
+      z.object({
+        code: z.string().min(1).max(15),
+        name: z.string().max(200),
+        kraPin: z.string().max(60).nullish(),
+        phone: z.string().max(60).nullish(),
+      }),
+    )
+    .max(2000),
+});
+
 /** Pull API for the HQ integration worker (outbound HTTPS from HQ only, brief §12). */
 @Controller('integration/worker')
 @WorkerOnly()
@@ -52,6 +68,7 @@ export class WorkerController {
   constructor(
     private readonly outbox: OutboxService,
     private readonly menu: SapMenuService,
+    private readonly customers: SapCustomersService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -66,6 +83,12 @@ export class WorkerController {
   @HttpCode(200)
   syncMenu(@Body(new ZodPipe(MenuSchema)) body: z.infer<typeof MenuSchema>) {
     return this.menu.sync(body.property, body.items);
+  }
+
+  @Post('customers')
+  @HttpCode(200)
+  syncCustomers(@Body(new ZodPipe(CustomersSchema)) body: z.infer<typeof CustomersSchema>) {
+    return this.customers.sync(body);
   }
 
   @Post('claim')

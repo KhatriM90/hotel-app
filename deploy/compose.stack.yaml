@@ -145,6 +145,7 @@ services:
       WORKER_ID: ${STACK}-worker-1
       SL_BASE_URL: http://sap-sl-mock:50000/b1s/v2
       WORKER_MENU_SYNC_MS: 0 # the mock has no items
+      WORKER_CUSTOMER_SYNC_MS: 0 # nor customers
       SL_COMPANY_DB: ${SL_COMPANY_DB:-HOTEL_TEST}
       SL_USERNAME: ${SL_USERNAME:-manager}
       SL_PASSWORD: ${SL_PASSWORD:-manager}

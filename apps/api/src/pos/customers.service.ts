@@ -62,8 +62,9 @@ export class PosCustomersService {
   /** Correct a saved customer's details (from the tablet or the back office). */
   async update(id: string, input: { name?: string; kraPin?: string | null; phone?: string | null; isActive?: boolean }): Promise<PosCustomer> {
     return this.db.tx(async (q) => {
-      const { rowCount } = await q.query('SELECT 1 FROM pos_customers WHERE id = $1 FOR UPDATE', [id]);
-      if (!rowCount) throw new NotFoundException('Customer not found');
+      const { rows: [known] } = await q.query<{ sap: string | null }>('SELECT sap_card_code AS sap FROM pos_customers WHERE id = $1 FOR UPDATE', [id]);
+      if (!known) throw new NotFoundException('Customer not found');
+      if (known.sap) throw conflict(`Customer ${known.sap} comes from SAP; correct it there`, 'sap_customer');
       try {
         await withSavepoint(q, 'customer_update', () =>
           q.query(
@@ -117,7 +118,7 @@ export class PosCustomersService {
     if (c.kraPin) {
       const { rows } = await q.query<{ id: string }>(
         `UPDATE pos_customers SET name = $2, phone = coalesce($3, phone), is_active = true, updated_by = $4
-          WHERE kra_pin = $1 RETURNING id`,
+          WHERE kra_pin = $1 AND sap_card_code IS NULL RETURNING id`,
         [c.kraPin, c.name, c.phone, actorId()],
       );
       if (rows[0]) return rows[0].id;

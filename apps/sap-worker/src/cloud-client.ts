@@ -1,4 +1,5 @@
 import type { ClaimedJob } from './mapping';
+import type { CustomerCloud, SapCustomer } from './customer-sync';
 import type { MenuCloud, MenuConfig, MenuItem } from './menu-sync';
 
 export type JobResult =
@@ -11,7 +12,7 @@ export interface CloudQueue {
 }
 
 /** Talks to the cloud API over outbound HTTPS only; HQ needs no inbound ports (brief §12). */
-export class HttpCloudQueue implements CloudQueue, MenuCloud {
+export class HttpCloudQueue implements CloudQueue, MenuCloud, CustomerCloud {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
@@ -40,6 +41,10 @@ export class HttpCloudQueue implements CloudQueue, MenuCloud {
 
   async sendMenu(property: string, items: MenuItem[]): Promise<Record<string, number>> {
     return (await this.post('/integration/worker/menu', { property, items })) as Record<string, number>;
+  }
+
+  async sendCustomers(startedAt: string, customers: SapCustomer[], last: boolean): Promise<Record<string, number>> {
+    return (await this.post('/integration/worker/customers', { startedAt, customers, last })) as Record<string, number>;
   }
 
   async report(jobId: string, result: JobResult): Promise<void> {
