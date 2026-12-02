@@ -21,6 +21,8 @@ describe('menu from SAP', () => {
         item('K1-KT0035', 2),
         item('K1-RS0013', 2, { InventoryItem: 'tNO' }),
         item('K1-KT0060', 3),
+        item('K1-BR0005', 1, { ItemName: ' ' }),
+        item('K1-BR0006', 1, { ItemName: null }),
       ]),
       cfg,
     );
