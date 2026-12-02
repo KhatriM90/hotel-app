@@ -201,7 +201,7 @@ KRA PIN `P000598390N`; SAP branches K1 Parklands = 1, Small World = 4, Kahama = 
 ## Decisions from the live SAP test (Manish Khatri, 30 Nov 2026, company YEASTAY_K1_INTEGRATION_POS)
 
 - **Catering levy** is a line-level additional expense `LEVY` (code 1, tax group X0, account 20101404) at 2% of the line net; seen on the client's food and room invoices (drinks not confirmed). Menu prices are net × 1.18. It is not a C1 tax line.
-- **Walk-in sales** post to one customer per outlet (e.g. C0005 PSH_MAIN KITCHEN, C0039 PSH_ACCOMODATION). Each such customer's control account is that outlet's cash-in-hand account, so a cash sale needs no receipt.
+- **Walk-in sales** post to one customer per outlet (e.g. C0005 PSH_MAIN KITCHEN, C0039 PSH_ACCOMODATION). Each such customer's control account is that outlet's cash-in-hand account, so the invoice itself debits cash. Whether K1 also posts a cash receipt, and to which account, is still to be confirmed (a receipt to the control account is refused); the app queues one for `U_HTL_AccCash`.
 - **M-Pesa** receipts go to 11143008 LIPA NA MPESA, applied to the invoice.
 - **Payment accounts live on the SAP customer master**, not in the app: UDFs `U_HTL_AccCash`, `U_HTL_AccMpesa`, `U_HTL_AccCard`, `U_HTL_AccBank` on OCRD. Payment events carry only the method; the worker reads the account (cached 10 minutes) and fails the job, replayable, if the customer has none mapped.
 - **Dimension 2** uses SAP's department codes, not the `0008` outlet codes: KITCHEN, ACCOMODA, and `BAR` for K1's other outlets for now (migration `0024`). Dimension 1 is not used.

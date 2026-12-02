@@ -66,7 +66,7 @@ export const SAP_STATUS_SQL = `
                ELSE 'waiting' END
      FROM integration_outbox x
     WHERE x.property_id = c.property_id
-      AND x.external_ref IN (c.number, c.number || '-PAY', c.number || '-PAY-MPESA', c.number || '-PAY-CARD',
+      AND x.external_ref IN (c.number, c.number || '-PAY', c.number || '-PAY-CASH', c.number || '-PAY-MPESA', c.number || '-PAY-CARD',
                              c.number || '-PAY-BANK_TRANSFER', c.number || '-PAY-OTHER')) AS "sapStatus",
   (SELECT x.sap_doc_num FROM integration_outbox x WHERE x.property_id = c.property_id AND x.external_ref = c.number) AS "sapDocNum"`;
 

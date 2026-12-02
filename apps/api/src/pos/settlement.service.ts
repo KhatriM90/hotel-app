@@ -29,7 +29,7 @@ export interface RoomChargeInput {
 /** The catering levy's tax code in charge_codes, and how SAP books it: freight LEVY (code 1), tax group X0 (BIL-16). */
 const LEVY_TAX_CODE = 'C1';
 const SAP_LEVY = { expenseCode: 1, taxCode: 'X0' };
-const SAP_METHOD: Partial<Record<PosTender, string>> = { mpesa: 'MPESA', card: 'CARD', bank_transfer: 'BANK' };
+const SAP_METHOD: Partial<Record<PosTender, string>> = { cash: 'CASH', mpesa: 'MPESA', card: 'CARD', bank_transfer: 'BANK' };
 
 /** Net unit price to 6 decimals when the line net does not divide exactly (no floats). */
 export function preciseUnit(net: string, quantity: string): string {
@@ -254,13 +254,13 @@ export class PosSettlementService {
         }),
       },
     });
-    // Cash needs no receipt: the outlet customer's control account is the outlet's cash account.
-    // Every other tender is its own receipt, applied to this invoice; the worker takes the
-    // G/L account for the method from the customer master (SAP-16).
+    // Every tender is its own receipt, applied to this invoice, so a paid bill is closed in SAP. The
+    // worker takes the G/L account for the method from the customer master (SAP-16); one that is not
+    // mapped shows as failed and can be sent again once it is.
     const { rows: pays } = await q.query<{ tender: PosTender; amount: string; refs: string | null }>(
       `SELECT tender::text AS tender, sum(amount)::numeric(18,2)::text AS amount,
               string_agg(reference, ' ') FILTER (WHERE reference IS NOT NULL) AS refs
-         FROM pos_payments WHERE check_id = $1 AND status = 'confirmed' AND tender <> 'cash'
+         FROM pos_payments WHERE check_id = $1 AND status = 'confirmed'
         GROUP BY tender ORDER BY tender`,
       [check.id],
     );
@@ -276,8 +276,7 @@ export class PosSettlementService {
           folioNumber: null,
           // 'other' has no account mapping: the worker rejects it visibly rather than guessing.
           method: SAP_METHOD[p.tender],
-          transferSum: p.amount,
-          transferReference: p.refs?.slice(0, 27),
+          ...(p.tender === 'cash' ? { cashSum: p.amount } : { transferSum: p.amount, transferReference: p.refs?.slice(0, 27) }),
           appliesTo: [{ invoiceRef: check.number, amount: p.amount }],
         },
       });

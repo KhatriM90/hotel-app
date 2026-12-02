@@ -460,11 +460,14 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
           levy: { expenseCode: 1, taxCode: 'X0', amount: '17.80' }, warehouseCode: '08', dimension2Code: 'BAR',
         });
         expect(rows[0].payload.lines).toHaveLength(2);
-        // Cash is already in the outlet customer's account; only M-PESA is a receipt, applied to the invoice.
+        // Each tender is a receipt applied to the invoice.
         expect(rows[1].payload).toMatchObject({
           cardCode: 'C0007', method: 'MPESA', transferSum: '350.00', appliesTo: [{ invoiceRef: check.number, amount: '350.00' }],
         });
         expect(rows[1].payload).not.toHaveProperty('cashSum');
+        const { rows: cash } = await owner.query('SELECT payload FROM integration_outbox WHERE external_ref = $1', [`${check.number}-PAY-CASH`]);
+        expect(cash[0].payload).toMatchObject({ cardCode: 'C0007', method: 'CASH', cashSum: '1000.00', appliesTo: [{ invoiceRef: check.number, amount: '1000.00' }] });
+        expect(cash[0].payload).not.toHaveProperty('transferSum');
 
         // The bill's SAP status on the POS follows both documents.
         const onPos = async () => (await api('k1.cashier').get(`${POS}/outlets/K1-COCKTAIL/checks?status=closed`).expect(200)).body.find((x: { id: string }) => x.id === check.id);
@@ -475,6 +478,8 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
         await set(`${check.number}-PAY-MPESA`, "status = 'dead', last_error = 'test'");
         expect(await onPos()).toMatchObject({ sapStatus: 'failed' });
         await set(`${check.number}-PAY-MPESA`, "status = 'posted', sap_doc_entry = 2, sap_doc_num = 15222, posted_at = now()");
+        expect(await onPos()).toMatchObject({ sapStatus: 'waiting' }); // the cash receipt is still to come
+        await set(`${check.number}-PAY-CASH`, "status = 'posted', sap_doc_entry = 3, sap_doc_num = 15224, posted_at = now()");
         expect(await onPos()).toMatchObject({ sapStatus: 'posted', sapDocNum: 15138 });
 
         // The cashier sees the bill in their own shift, without a tender split.
