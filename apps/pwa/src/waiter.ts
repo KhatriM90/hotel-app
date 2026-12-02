@@ -392,6 +392,7 @@ export class WaiterApp {
         ${tab('tables', '▦', 'Tables')}
         ${tab('orders', '☰', 'Orders')}
         ${tab('menu', '◫', 'Menu', !this.check)}
+        ${tab('sales', '∑', 'My sales')}
         ${tab('shift', '¤', 'Cash shift')}
         <span class="spacer"></span>
         ${tab('exit', '⇄', 'Outlets')}
@@ -400,6 +401,7 @@ export class WaiterApp {
       b.addEventListener('click', () => {
         const key = b.dataset.nav!;
         if (key === active) return;
+        if (key === 'sales') return void this.mySales().catch(showError);
         if (key === 'shift') return void this.shiftDialog().catch(showError);
         if (key === 'exit') return void this.leave(() => {
           this.stop();
@@ -1255,6 +1257,32 @@ export class WaiterApp {
       toast(`${out.number} voided`, 'ok');
       await this.showFloor();
     }
+  }
+
+  /** What I sold in my shift, or today when no shift is open. Managers also see each member of staff. */
+  private async mySales(): Promise<void> {
+    type Bill = Pick<CheckSummary, 'id' | 'number' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'>;
+    const r = await api.get<{
+      shiftNumber: string | null;
+      since: string | null;
+      businessDate: string | null;
+      total: string;
+      bills: Bill[];
+      items: Array<{ name: string; quantity: number; amount: string }>;
+      staff?: Array<{ name: string; bills: number; total: string }>;
+    }>(`${this.pos}/outlets/${this.outletCode}/my-sales`);
+    const time = (t: string) => new Date(t).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
+    const count = (n: number) => `${n} bill${n === 1 ? '' : 's'}`;
+    const list = (rows: string[], empty: string) => (rows.length ? `<ul>${rows.map((x) => `<li>${x}</li>`).join('')}</ul>` : `<p class="muted">${empty}</p>`);
+    await modal(
+      'My sales',
+      `<p class="muted">${r.shiftNumber ? `Shift ${esc(r.shiftNumber)}, since ${esc(time(r.since!))}` : `Trading day ${esc(r.businessDate ?? '')} (no cash shift open)`}</p>
+       <p><strong>${count(r.bills.length)} · KSh ${kes(r.total)}</strong></p>
+       <h3>Items sold</h3>${list(r.items.map((i) => `${esc(String(i.quantity))} × ${esc(i.name)} · KSh ${kes(i.amount)}`), 'Nothing sold yet.')}
+       <h3>Bills</h3>${list(r.bills.map((b) => `${esc(b.number)} · KSh ${kes(b.total)}${b.closedAt ? ` · ${esc(time(b.closedAt))}` : ''}${sapLabel(b) ? ` · ${esc(sapLabel(b))}` : ''}`), 'No bills yet.')}
+       ${r.staff ? `<h3>All staff, ${esc(r.businessDate ?? '')}</h3>${list(r.staff.map((s) => `${esc(s.name)} · ${count(s.bills)} · KSh ${kes(s.total)}`), 'No sales yet.')}` : ''}`,
+      { submit: 'Close' },
+    );
   }
 
   // ---------------------------------------------------------------------------

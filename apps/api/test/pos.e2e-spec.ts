@@ -482,6 +482,14 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
         expect(mine.sales.map((x: { number: string }) => x.number)).toContain(check.number);
         expect(mine.salesTotal).toBe('1350.00');
         expect(mine).not.toHaveProperty('breakdown');
+
+        const sold = (await api('k1.cashier').get(`${POS}/outlets/K1-COCKTAIL/my-sales`).expect(200)).body;
+        expect(sold).toMatchObject({ total: '1350.00' });
+        expect(sold.shiftNumber).toMatch(/^K1-SFT-/);
+        expect(sold.items.reduce((n: number, i: { quantity: number }) => n + i.quantity, 0)).toBe(5);
+        expect(sold).not.toHaveProperty('staff');
+        const boss = (await api('k1.manager').get(`${POS}/outlets/K1-COCKTAIL/my-sales`).expect(200)).body;
+        expect(boss.staff.length).toBeGreaterThan(0);
       } finally {
         await owner.end();
       }

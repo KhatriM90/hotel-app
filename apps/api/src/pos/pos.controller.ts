@@ -476,6 +476,12 @@ export class PosCashController {
     return this.shifts.current(p.id);
   }
 
+  @Get('outlets/:outletCode/my-sales')
+  @RequirePermission('pos.use')
+  mySales(@CurrentProperty() p: CurrentPropertyT, @Param('outletCode') outletCode: string) {
+    return this.shifts.mySales(p.id, outletCode);
+  }
+
   @Post('shifts')
   @RequirePermission('pos.shift')
   @Idempotent()
