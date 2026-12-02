@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Money, PosTender, spreadOverLines } from '@hotel/shared';
+import { Money, PosTender, spreadOverLines, TaxSplit } from '@hotel/shared';
 import { AuditService } from '../audit/audit.service';
 import { DbService, Queryable } from '../db/db.service';
 import { ApprovalsService } from '../frontoffice/approvals.service';
@@ -8,7 +8,7 @@ import { FoliosService, LockedFolio } from '../frontoffice/folios.service';
 import { OutboxService } from '../integration/outbox.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PosChecksService, LockedCheck } from './checks.service';
-import { actorId, event, outletById } from './common';
+import { actorId, event, inclusiveTaxes, outletById } from './common';
 import { PosDaysService } from './days.service';
 
 export interface PosTenderInput {
@@ -24,6 +24,23 @@ export interface RoomChargeInput {
   acknowledgement: { method: 'guest_signature' | 'staff_verified'; signedName: string; signature?: string | null };
   reason?: string;
   approval?: ApprovalInputT;
+}
+
+/** The catering levy's tax code in charge_codes, and how SAP books it: freight LEVY (code 1), tax group X0 (BIL-16). */
+const LEVY_TAX_CODE = 'C1';
+const SAP_LEVY = { expenseCode: 1, taxCode: 'X0' };
+const SAP_METHOD: Partial<Record<PosTender, string>> = { mpesa: 'MPESA', card: 'CARD', bank_transfer: 'BANK' };
+
+/** Net unit price to 6 decimals when the line net does not divide exactly (no floats). */
+export function preciseUnit(net: string, quantity: string): string {
+  const scaled = (v: string) => {
+    const [i, d = ''] = v.split('.');
+    return BigInt(i + d.padEnd(6, '0').slice(0, 6));
+  };
+  const n = scaled(net) * 1_000_000n;
+  const d = scaled(quantity);
+  const r = ((n * 2n + d) / (d * 2n)).toString().padStart(7, '0');
+  return `${r.slice(0, -6)}.${r.slice(-6)}`;
 }
 
 interface Totals {
@@ -197,13 +214,16 @@ export class PosSettlementService {
     if (!lines.length) return;
     const whole = Money.of(t.paid).equals(t.total);
     const shares = whole ? lines.map((l) => l.amount) : spreadOverLines(t.paid, lines.map((l) => l.amount));
+    const splits: TaxSplit[] = [];
+    for (const [i, l] of lines.entries()) splits.push(await inclusiveTaxes(q, l.chargeCode, shares[i]));
+    const cardCode = outlet.sapCardCode ?? 'C-WALKIN'; // Small World and Kahama customers are still TBC
     await this.outbox.enqueue({
       propertyId: check.propertyId,
       eventType: 'AR_INVOICE',
       externalRef: check.number,
       payload: {
         documentNumber: check.number,
-        cardCode: 'C-WALKIN', // SAP-01 walk-in account; TBC with accounts
+        cardCode,
         docDate: check.businessDate,
         currency: 'KES',
         folioNumber: null,
@@ -211,12 +231,21 @@ export class PosSettlementService {
           if (Money.of(shares[i]).isZero()) return [];
           const unit = Money.of(l.amount).divide(l.quantity);
           const exact = whole && unit.multiply(l.quantity).equals(l.amount);
+          const levy = splits[i].lines.find((x) => x.code === LEVY_TAX_CODE);
+          const net = splits[i].net;
+          const netUnit = Money.of(net).divide(l.quantity);
+          const price = !levy
+            ? { quantity: exact ? l.quantity : '1', unitPriceInclTax: exact ? unit.toString() : shares[i] }
+            : !whole
+              ? { quantity: '1', unitPriceExclTax: net }
+              : // The real quantity always goes to SAP: it drives the stock issue.
+                { quantity: l.quantity, unitPriceExclTax: netUnit.multiply(l.quantity).equals(net) ? netUnit.toString() : preciseUnit(net, l.quantity) };
           return {
             // Non-inventory sales items per tax category until the SAP item mapping is signed off (SAP-03).
             itemCode: l.sapItemCode ?? `POS-${l.chargeCode}`,
-            description: exact ? l.name : `${Number(l.quantity)} × ${l.name}${whole ? '' : ' (paid part)'}`,
-            quantity: exact ? l.quantity : '1',
-            unitPriceInclTax: exact ? unit.toString() : shares[i],
+            description: whole && price.quantity === l.quantity ? l.name : `${Number(l.quantity)} × ${l.name}${whole ? '' : ' (paid part)'}`,
+            ...price,
+            ...(levy ? { levy: { ...SAP_LEVY, amount: levy.amount } } : {}),
             taxCode: l.vat ?? 'TBC',
             revenueCentre: outlet.revenueCentre,
             dimension2Code: outlet.sapDimension2Code,
@@ -225,27 +254,34 @@ export class PosSettlementService {
         }),
       },
     });
-    const { rows: pays } = await q.query<{ cash: string; other: string; refs: string | null }>(
-      `SELECT coalesce(sum(amount) FILTER (WHERE tender = 'cash'), 0)::numeric(18,2)::text AS cash,
-              coalesce(sum(amount) FILTER (WHERE tender <> 'cash'), 0)::numeric(18,2)::text AS other,
+    // Cash needs no receipt: the outlet customer's control account is the outlet's cash account.
+    // Every other tender is its own receipt, applied to this invoice; the worker takes the
+    // G/L account for the method from the customer master (SAP-16).
+    const { rows: pays } = await q.query<{ tender: PosTender; amount: string; refs: string | null }>(
+      `SELECT tender::text AS tender, sum(amount)::numeric(18,2)::text AS amount,
               string_agg(reference, ' ') FILTER (WHERE reference IS NOT NULL) AS refs
-         FROM pos_payments WHERE check_id = $1 AND status = 'confirmed'`,
+         FROM pos_payments WHERE check_id = $1 AND status = 'confirmed' AND tender <> 'cash'
+        GROUP BY tender ORDER BY tender`,
       [check.id],
     );
-    await this.outbox.enqueue({
-      propertyId: check.propertyId,
-      eventType: 'INCOMING_PAYMENT',
-      externalRef: `${check.number}-PAY`,
-      payload: {
-        receiptNumber: check.number,
-        cardCode: 'C-WALKIN',
-        docDate: check.businessDate,
-        folioNumber: null,
-        // Till cash and M-PESA/card clearing accounts per property are TBC (SAP-16).
-        ...(Money.of(pays[0].cash).isZero() ? {} : { cashSum: pays[0].cash }),
-        ...(Money.of(pays[0].other).isZero() ? {} : { transferSum: pays[0].other, transferReference: pays[0].refs?.slice(0, 27) }),
-      },
-    });
+    for (const p of pays) {
+      await this.outbox.enqueue({
+        propertyId: check.propertyId,
+        eventType: 'INCOMING_PAYMENT',
+        externalRef: `${check.number}-PAY-${p.tender.toUpperCase()}`,
+        payload: {
+          receiptNumber: check.number,
+          cardCode,
+          docDate: check.businessDate,
+          folioNumber: null,
+          // 'other' has no account mapping: the worker rejects it visibly rather than guessing.
+          method: SAP_METHOD[p.tender],
+          transferSum: p.amount,
+          transferReference: p.refs?.slice(0, 27),
+          appliesTo: [{ invoiceRef: check.number, amount: p.amount }],
+        },
+      });
+    }
   }
 
   // -------------------------------------------------------------------------

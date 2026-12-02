@@ -448,11 +448,21 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       const owner = await ownerClient();
       try {
         const { rows } = await owner.query(`SELECT event_type, payload FROM integration_outbox WHERE external_ref IN ($1, $2) ORDER BY event_type`, [
-          check.number, `${check.number}-PAY`,
+          check.number, `${check.number}-PAY-MPESA`,
         ]);
         expect(rows.map((r) => r.event_type)).toEqual(['AR_INVOICE', 'INCOMING_PAYMENT']);
-        expect(rows[0].payload.lines[0]).toMatchObject({ itemCode: 'POS-BEVERAGE', taxCode: 'O1' });
-        expect(rows[1].payload).toMatchObject({ cashSum: '1000.00', transferSum: '350.00' });
+        expect(rows[0].payload.cardCode).toBe('C0007'); // Cocktail Bar's SAP customer
+        // 3 × 350 = 1,050 incl. 16% VAT and 2% levy → net 889.83, levy 17.80
+        expect(rows[0].payload.lines[0]).toMatchObject({
+          itemCode: 'POS-BEVERAGE', taxCode: 'O1', unitPriceExclTax: '296.61',
+          levy: { expenseCode: 1, taxCode: 'X0', amount: '17.80' }, warehouseCode: '08', dimension2Code: 'BAR',
+        });
+        expect(Number(rows[0].payload.lines[0].quantity)).toBe(3);
+        // Cash is already in the outlet customer's account; only M-PESA is a receipt, applied to the invoice.
+        expect(rows[1].payload).toMatchObject({
+          cardCode: 'C0007', method: 'MPESA', transferSum: '350.00', appliesTo: [{ invoiceRef: check.number, amount: '350.00' }],
+        });
+        expect(rows[1].payload).not.toHaveProperty('cashSum');
       } finally {
         await owner.end();
       }
@@ -585,15 +595,17 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       try {
         const { rows } = await owner.query(`SELECT event_type, payload FROM integration_outbox WHERE external_ref IN ($1, $2) ORDER BY event_type`, [
           c.number,
-          `${c.number}-PAY`,
+          `${c.number}-PAY-MPESA`,
         ]);
         expect(rows.map((r) => r.event_type)).toEqual(['AR_INVOICE', 'INCOMING_PAYMENT']);
-        const invoiced = rows[0].payload.lines as Array<{ unitPriceInclTax: string; quantity: string; description: string }>;
-        expect(invoiced.reduce((a, l) => a + Number(l.unitPriceInclTax) * Number(l.quantity), 0)).toBeCloseTo(1000, 2);
+        const invoiced = rows[0].payload.lines as Array<{ unitPriceExclTax: string; levy: { amount: string }; quantity: string; description: string }>;
+        // Net plus 18% (VAT and levy) is the paid share of each line.
+        const gross = (l: { unitPriceExclTax: string }) => Number(l.unitPriceExclTax) * 1.18;
+        expect(invoiced.reduce((a, l) => a + gross(l), 0)).toBeCloseTo(1000, 1);
         expect(invoiced.every((l) => l.description.endsWith('(paid part)'))).toBe(true);
         expect(rows[1].payload).toMatchObject({ transferSum: '1000.00' });
         for (const [i, l] of invoiced.entries()) {
-          expect(Number(l.unitPriceInclTax) + Number(posCharges[i].amount)).toBeCloseTo(Number(res.body.lines[i].amount), 2);
+          expect(gross(l) + Number(posCharges[i].amount)).toBeCloseTo(Number(res.body.lines[i].amount), 1);
         }
       } finally {
         await owner.end();
