@@ -104,7 +104,7 @@ describe('API: auth, property scope and idempotency', () => {
       name: 'Pool bar (test)',
       type: 'bar',
       revenueCentre: 'BAR',
-      issuingWarehouseCode: '8', // PSH_COCKTAIL BAR
+      issuingWarehouseCode: '08', // PSH_COCKTAIL BAR
       sellsAlcohol: true,
     });
 

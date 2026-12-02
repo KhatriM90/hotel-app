@@ -196,7 +196,17 @@ KRA PIN `P000598390N`; SAP branches K1 Parklands = 1, Small World = 4, Kahama = 
 - **eTIMS:** one registration for the group, not one per property. Fiscal invoice numbers are one group-wide sequence (migration `0008`). This replaces the brief's per-property bhfId in INT-02 and SAP-AT11.
 - **Outlets:** the 43 SAP outlets are the billing outlets (the brief's 21 is superseded).
 - **Catering levy:** posted as its own C1 (2%) line, separate from VAT (BIL-16).
-- **SAP Dimension 2:** short outlet codes (max 8 characters) as listed in `0008`.
+- **SAP Dimension 2:** short outlet codes (max 8 characters) as listed in `0008`. *Superseded 30 Nov 2026, see below.*
+
+## Decisions from the live SAP test (Manish Khatri, 30 Nov 2026, company YEASTAY_K1_INTEGRATION_POS)
+
+- **Catering levy** is a line-level additional expense `LEVY` (code 1, tax group X0, account 20101404) at 2% of the line net; seen on the client's food and room invoices (drinks not confirmed). Menu prices are net × 1.18. It is not a C1 tax line.
+- **Walk-in sales** post to one customer per outlet (e.g. C0005 PSH_MAIN KITCHEN, C0039 PSH_ACCOMODATION). Each such customer's control account is that outlet's cash-in-hand account, so a cash sale needs no receipt.
+- **M-Pesa** receipts go to 11143008 LIPA NA MPESA, applied to the invoice.
+- **Payment accounts live on the SAP customer master**, not in the app: UDFs `U_HTL_AccCash`, `U_HTL_AccMpesa`, `U_HTL_AccCard`, `U_HTL_AccBank` on OCRD. Payment events carry only the method; the worker reads the account (cached 10 minutes) and fails the job, replayable, if the customer has none mapped.
+- **Dimension 2** uses SAP's department codes, not the `0008` outlet codes: KITCHEN, ACCOMODA, and `BAR` for K1's other outlets for now (migration `0024`). Dimension 1 is not used.
+- **Sales BOMs** (rooms, dishes): the worker sends the components itself, in each component's inventory unit and from the BOM warehouse, because the Service Layer expands them from the branch default warehouse without dimensions.
+- **Warehouse codes** in SAP are zero-padded (`06`); corrected in migration `0024`.
 
 - **Output VAT 14% (O4)** is still active and stays loaded.
 - **Steve's Pool Bar warehouse (44)** belongs to Small World (SWCC), despite being listed under PSH in SAP's export.

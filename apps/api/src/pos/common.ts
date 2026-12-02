@@ -21,6 +21,8 @@ export interface PosOutlet {
   stockPolicy: 'block' | 'warn';
   sapDimension2Code: string | null;
   issuingWarehouseCode: string | null;
+  /** SAP customer for this outlet's walk-in sales (SAP-01). */
+  sapCardCode: string | null;
   /** Counter sales and bar tabs only for staff with pos.counter (barmen, cashiers, supervisors). */
   counterStaffOnly: boolean;
 }
@@ -32,6 +34,7 @@ export const OUTLET_SQL = `
          to_char(o.business_day_cutoff, 'HH24:MI') AS "ownCutoff",
          o.service_types AS "serviceTypes", o.liquor_policy AS "liquorPolicy", o.stock_policy AS "stockPolicy",
          o.sap_dimension2_code AS "sapDimension2Code", o.issuing_warehouse_code AS "issuingWarehouseCode",
+         o.sap_card_code AS "sapCardCode",
          o.counter_staff_only AS "counterStaffOnly"
     FROM outlets o JOIN properties p ON p.id = o.property_id`;
 
