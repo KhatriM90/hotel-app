@@ -92,6 +92,33 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
     }
   });
 
+  it('puts SAP customers in the POS search, retires removed ones and never edits or merges them locally', async () => {
+    const cashier = await login(app, 'k1.cashier');
+    const send = (startedAt: string, customers: unknown[], last = true, status = 200) =>
+      request(http).post('/api/integration/worker/customers').set(worker).send({ startedAt, customers, last }).expect(status);
+    const find = async (text: string) =>
+      (await request(http).get(`/api/properties/K1/pos/customers?q=${encodeURIComponent(text)}`).set('Authorization', `Bearer ${cashier}`).expect(200))
+        .body as Array<{ id: string; name: string; kraPin: string | null; phone: string | null }>;
+    const pin = 'P051234567Z';
+    const a = { code: 'C9001', name: 'Zebra Traders Ltd', kraPin: ' p051234567z ', phone: '0712 345 678' };
+    const b = { code: 'C9002', name: 'Zebra Branch Two', kraPin: pin, phone: 'ask reception' }; // same PIN, unusable phone
+    const c = { code: 'C9003', name: 'Zebra No Pin', kraPin: 'N/A' };
+    expect((await send('2026-12-02T10:00:00.000Z', [a, b], false)).body).toMatchObject({ customers: 2, withPin: 2, withPhone: 1, retired: 0 });
+    expect((await send('2026-12-02T10:00:00.000Z', [c, { code: 'C9004', name: ' ' }])).body).toMatchObject({ customers: 1, skipped: 1, retired: 0 });
+
+    const found = await find('zebra');
+    expect(found).toHaveLength(3);
+    expect(found.find((x) => x.name === a.name)).toMatchObject({ kraPin: pin, phone: '+254712345678' });
+    expect(found.find((x) => x.name === b.name)).toMatchObject({ kraPin: pin, phone: null });
+    expect(await find(pin)).toHaveLength(2);
+
+    expect((await send('2026-12-02T11:00:00.000Z', [{ ...a, name: 'Zebra Traders (K) Ltd' }, b])).body).toMatchObject({ retired: 1 });
+    expect((await find('zebra')).map((x) => x.name).sort()).toEqual(['Zebra Branch Two', 'Zebra Traders (K) Ltd']);
+    await send('2026-12-02T12:00:00.000Z', [], true, 409);
+    expect(await find('zebra')).toHaveLength(2);
+    await request(http).post('/api/integration/worker/customers').send({ startedAt: '2026-12-02T12:00:00.000Z', customers: [], last: true }).expect(401);
+  });
+
   it('rejects the worker API without the worker token', async () => {
     await request(http).post('/api/integration/worker/claim').send({ workerId: 'hq-1' }).expect(401);
     await request(http)
