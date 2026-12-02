@@ -72,7 +72,8 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
       expect(await at('K1-KITCHEN')).toMatchObject([{ code: 'K1-RS9001', price: '800.00' }]);
       expect(await at('SW-MAINBAR')).toEqual([]);
 
-      const menu = await request(http).get('/api/properties/K1/pos/outlets/K1-SPICE/menu').set('Authorization', `Bearer ${await login(app, 'k1.manager')}`).expect(200);
+      const manager = await login(app, 'k1.manager'); // before building the next request: both use the same test server
+      const menu = await request(http).get('/api/properties/K1/pos/outlets/K1-SPICE/menu').set('Authorization', `Bearer ${manager}`).expect(200);
       expect(menu.body.items.map((i: { code: string }) => i.code).sort()).toEqual(['K1-BR9001', 'K1-BR9002']);
       expect(menu.body.categories.map((c: { code: string }) => c.code)).toEqual(['SAP-BEERS', 'SAP-WINES']);
 
