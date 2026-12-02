@@ -31,6 +31,19 @@ export interface SapDocumentRef {
   DocNum: number | null;
 }
 
+export interface SalesBomComponent {
+  itemCode: string;
+  quantity: number;
+  /** Warehouse set on the BOM line; null means "same as the parent line". */
+  warehouse: string | null;
+  /** The component's inventory UoM entry; null when the item has no UoM group (then base units are used). */
+  inventoryUoMEntry: number | null;
+}
+
+/** Customer-master UDFs (OCRD) holding the G/L account per payment method. */
+export const PAYMENT_ACCOUNT_FIELD = { CASH: 'U_HTL_AccCash', MPESA: 'U_HTL_AccMpesa', CARD: 'U_HTL_AccCard', BANK: 'U_HTL_AccBank' } as const;
+const PAYMENT_ACCOUNT_FIELDS = Object.values(PAYMENT_ACCOUNT_FIELD);
+
 /** OData string literal: single quotes doubled. */
 export function odataString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
@@ -70,6 +83,67 @@ export class ServiceLayerClient {
     return body.value[0] ?? null;
   }
 
+  private readonly bomCache = new Map<string, SalesBomComponent[] | null>();
+
+  /** Components of a sales BOM, or null when the item is not one. Cached for the worker's lifetime. */
+  async salesBom(itemCode: string): Promise<SalesBomComponent[] | null> {
+    if (this.bomCache.has(itemCode)) return this.bomCache.get(itemCode)!;
+    let result: SalesBomComponent[] | null = null;
+    try {
+      const tree = (await this.call('GET', `ProductTrees(${odataString(itemCode)})?$select=TreeType,ProductTreeLines`)) as {
+        TreeType: string;
+        ProductTreeLines: Array<{ ItemCode: string; Quantity: number; Warehouse: string | null }>;
+      };
+      if (tree.TreeType === 'iSalesTree') {
+        result = [];
+        for (const c of tree.ProductTreeLines) {
+          result.push({ itemCode: c.ItemCode, quantity: c.Quantity, warehouse: c.Warehouse || null, inventoryUoMEntry: await this.inventoryUoMEntry(c.ItemCode) });
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof SapError) || err.status !== 404) throw err; // no BOM for this item
+    }
+    this.bomCache.set(itemCode, result);
+    return result;
+  }
+
+  private readonly accountCache = new Map<string, { at: number; accounts: Record<string, string | null> }>();
+
+  /**
+   * The G/L account a customer's payments of this method go to, as mapped on the
+   * customer master in SAP (U_HTL_AccCash / Mpesa / Card / Bank). Cached for ten
+   * minutes so a change made in SAP is picked up without restarting the worker.
+   */
+  async customerPaymentAccount(cardCode: string, method: 'CASH' | 'MPESA' | 'CARD' | 'BANK'): Promise<string | null> {
+    let hit = this.accountCache.get(cardCode);
+    if (!hit || Date.now() - hit.at > 10 * 60_000) {
+      const bp = (await this.call(
+        'GET',
+        `BusinessPartners(${odataString(cardCode)})?$select=${PAYMENT_ACCOUNT_FIELDS.join(',')}`,
+      )) as Record<string, string | null>;
+      hit = { at: Date.now(), accounts: bp };
+      this.accountCache.set(cardCode, hit);
+    }
+    return hit.accounts[PAYMENT_ACCOUNT_FIELD[method]] || null;
+  }
+
+  private readonly uomCache = new Map<string, number | null>();
+
+  /**
+   * The item's inventory unit (UoM entry), or null for items without a UoM group.
+   * BOM quantities are in the inventory unit; a document line defaults to the
+   * sales unit (e.g. KG for an item stocked in GRAM), so the line must say which.
+   */
+  private async inventoryUoMEntry(itemCode: string): Promise<number | null> {
+    if (this.uomCache.has(itemCode)) return this.uomCache.get(itemCode)!;
+    const item = (await this.call('GET', `Items(${odataString(itemCode)})`)) as Record<string, unknown>;
+    const group = Number(item.UoMGroupEntry ?? -1);
+    const entry = item.InventoryUoMEntry ?? item.InventoryUOMEntry;
+    const result = group !== -1 && entry != null ? Number(entry) : null;
+    this.uomCache.set(itemCode, result);
+    return result;
+  }
+
   async create(entity: string, document: Record<string, unknown>): Promise<SapDocumentRef> {
     const created = (await this.call('POST', entity, document)) as SapDocumentRef;
     return { DocEntry: created.DocEntry, DocNum: created.DocNum ?? null };
@@ -93,6 +167,8 @@ export class ServiceLayerClient {
         method,
         headers: {
           'content-type': 'application/json',
+          // Service Layer pages at 20 rows by default, even with $top.
+          ...(method === 'GET' ? { prefer: 'odata.maxpagesize=500' } : {}),
           ...(this.cookie ? { cookie: this.cookie } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

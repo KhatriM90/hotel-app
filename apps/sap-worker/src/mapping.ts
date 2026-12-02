@@ -24,14 +24,29 @@ export class MappingError extends Error {
 export interface MappedDocument {
   entity: 'Invoices' | 'CreditNotes' | 'IncomingPayments';
   body: Record<string, unknown>;
+  /** Invoices this payment settles, by the app's external ref; the worker turns them into SAP DocEntries. */
+  applyTo?: Array<{ invoiceRef: string; amount: number }>;
+  /** No G/L account in the event: the worker takes it from the customer master for this payment method. */
+  accountFrom?: { method: PaymentMethod; field: 'CashAccount' | 'TransferAccount' };
 }
+
+export type PaymentMethod = 'CASH' | 'MPESA' | 'CARD' | 'BANK';
 
 interface InvoiceLine {
   itemCode: string;
   description?: string;
   quantity: string;
-  unitPriceInclTax: string;
+  /** Price including VAT only. Use unitPriceExclTax instead when the line carries a levy. */
+  unitPriceInclTax?: string;
+  /** Net unit price; SAP adds VAT and the levy on top. */
+  unitPriceExclTax?: string;
   taxCode?: string;
+  /**
+   * Catering levy (BIL-16): booked the way the client's SAP does it, as a
+   * line-level additional expense ("freight") at 2% of the line net, with its
+   * own tax group (X0), not as an extra item line.
+   */
+  levy?: { expenseCode: number; amount: string; taxCode: string } | null;
   warehouseCode?: string;
   revenueCentre: string;
   /** Outlet's SAP Dimension 2 code (max 8 chars); falls back to the revenue centre. */
@@ -67,6 +82,18 @@ function branch(job: ClaimedJob): number {
   return job.property.sapBranchId;
 }
 
+function dimension2(l: InvoiceLine): Record<string, string> {
+  const code = l.dimension2Code ?? l.revenueCentre;
+  return code ? { CostingCode2: code } : {};
+}
+
+function price(l: InvoiceLine, i: number): Record<string, number> {
+  if (l.unitPriceExclTax != null) return { UnitPrice: num(l.unitPriceExclTax, `lines[${i}].unitPriceExclTax`) };
+  if (l.levy) throw new MappingError(`lines[${i}] has a levy, so it needs unitPriceExclTax`);
+  if (l.unitPriceInclTax == null) throw new MappingError(`lines[${i}] has no unit price`);
+  return { PriceAfterVAT: num(l.unitPriceInclTax, `lines[${i}].unitPriceInclTax`) };
+}
+
 function mapInvoice(job: ClaimedJob, entity: 'Invoices' | 'CreditNotes'): MappedDocument {
   const p = job.payload as unknown as InvoicePayload;
   if (!p.cardCode || !p.docDate || !Array.isArray(p.lines) || p.lines.length === 0) {
@@ -87,11 +114,19 @@ function mapInvoice(job: ClaimedJob, entity: 'Invoices' | 'CreditNotes'): Mapped
         ItemCode: l.itemCode,
         ...(l.description ? { ItemDescription: l.description.slice(0, 100) } : {}),
         Quantity: num(l.quantity, `lines[${i}].quantity`),
-        PriceAfterVAT: num(l.unitPriceInclTax, `lines[${i}].unitPriceInclTax`),
+        ...price(l, i),
         ...(l.taxCode && l.taxCode !== 'TBC' ? { TaxCode: l.taxCode } : {}),
         ...(l.warehouseCode ? { WarehouseCode: l.warehouseCode } : {}),
-        CostingCode: job.property.sapDimension1, // Dimension 1 = property (SAP-15)
-        CostingCode2: l.dimension2Code ?? l.revenueCentre, // Dimension 2 = outlet (SAP-15)
+        // Dimension 1 = property (SAP-15). The client's K1 company leaves it empty, so it is optional.
+        ...(job.property.sapDimension1 ? { CostingCode: job.property.sapDimension1 } : {}),
+        ...dimension2(l), // Dimension 2 = outlet (SAP-15)
+        ...(l.levy
+          ? {
+              DocumentLineAdditionalExpenses: [
+                { ExpenseCode: l.levy.expenseCode, LineTotal: num(l.levy.amount, `lines[${i}].levy.amount`), TaxCode: l.levy.taxCode },
+              ],
+            }
+          : {}),
       })),
     },
   };
@@ -107,6 +142,14 @@ interface PaymentPayload {
   transferAccount?: string;
   transferSum?: string;
   transferReference?: string;
+  /** Settle these invoices (app external refs) instead of leaving the receipt on account. */
+  appliesTo?: Array<{ invoiceRef: string; amount: string }>;
+  /**
+   * How the guest paid. When cashAccount / transferAccount is not given, the
+   * worker reads the account for this method from the customer master
+   * (U_HTL_AccCash / U_HTL_AccMpesa / U_HTL_AccCard / U_HTL_AccBank).
+   */
+  method?: PaymentMethod;
 }
 
 function mapPayment(job: ClaimedJob): MappedDocument {
@@ -128,9 +171,25 @@ function mapPayment(job: ClaimedJob): MappedDocument {
             TransferReference: p.transferReference,
           }
         : {}),
-      // Invoice allocation (PaymentInvoices) and on-account deposits (SAP-05/06/19) arrive with billing.
+      // On-account deposits (SAP-06/19) arrive with billing; invoice allocation is resolved by the worker.
     },
+    ...(p.appliesTo?.length
+      ? { applyTo: p.appliesTo.map((a, i) => ({ invoiceRef: a.invoiceRef, amount: num(a.amount, `appliesTo[${i}].amount`) })) }
+      : {}),
+    ...accountFrom(p),
   };
+}
+
+function accountFrom(p: PaymentPayload): Pick<MappedDocument, 'accountFrom'> {
+  if (p.cashSum && !p.cashAccount) {
+    if (p.method && p.method !== 'CASH') throw new MappingError(`cashSum with method ${p.method}`);
+    return { accountFrom: { method: 'CASH', field: 'CashAccount' } };
+  }
+  if (p.transferSum && !p.transferAccount) {
+    if (!p.method || p.method === 'CASH') throw new MappingError('transferSum without transferAccount needs method MPESA, CARD or BANK');
+    return { accountFrom: { method: p.method, field: 'TransferAccount' } };
+  }
+  return {};
 }
 
 export function mapJob(job: ClaimedJob): MappedDocument {
