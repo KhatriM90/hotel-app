@@ -453,11 +453,13 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
         expect(rows.map((r) => r.event_type)).toEqual(['AR_INVOICE', 'INCOMING_PAYMENT']);
         expect(rows[0].payload.cardCode).toBe('C0007'); // Cocktail Bar's SAP customer
         // 3 × 350 = 1,050 incl. 16% VAT and 2% levy → net 889.83, levy 17.80
-        expect(rows[0].payload.lines[0]).toMatchObject({
+        // Lines added together have no fixed order: pick the three beers.
+        const beers = rows[0].payload.lines.find((l: { quantity: string }) => Number(l.quantity) === 3);
+        expect(beers).toMatchObject({
           itemCode: 'POS-BEVERAGE', taxCode: 'O1', unitPriceExclTax: '296.61',
           levy: { expenseCode: 1, taxCode: 'X0', amount: '17.80' }, warehouseCode: '08', dimension2Code: 'BAR',
         });
-        expect(Number(rows[0].payload.lines[0].quantity)).toBe(3);
+        expect(rows[0].payload.lines).toHaveLength(2);
         // Cash is already in the outlet customer's account; only M-PESA is a receipt, applied to the invoice.
         expect(rows[1].payload).toMatchObject({
           cardCode: 'C0007', method: 'MPESA', transferSum: '350.00', appliesTo: [{ invoiceRef: check.number, amount: '350.00' }],
