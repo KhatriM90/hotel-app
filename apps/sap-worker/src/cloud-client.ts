@@ -1,4 +1,5 @@
 import type { ClaimedJob } from './mapping';
+import type { MenuCloud, MenuConfig, MenuItem } from './menu-sync';
 
 export type JobResult =
   | { outcome: 'posted'; docEntry: number; docNum?: number | null; alreadyExisted?: boolean }
@@ -10,7 +11,7 @@ export interface CloudQueue {
 }
 
 /** Talks to the cloud API over outbound HTTPS only; HQ needs no inbound ports (brief §12). */
-export class HttpCloudQueue implements CloudQueue {
+export class HttpCloudQueue implements CloudQueue, MenuCloud {
   constructor(
     private readonly baseUrl: string,
     private readonly token: string,
@@ -31,6 +32,14 @@ export class HttpCloudQueue implements CloudQueue {
   async claim(limit: number): Promise<ClaimedJob[]> {
     const body = (await this.post('/integration/worker/claim', { workerId: this.workerId, limit })) as { jobs: ClaimedJob[] };
     return body.jobs;
+  }
+
+  async menuConfig(): Promise<MenuConfig[]> {
+    return ((await this.post('/integration/worker/menu-config', {})) as { menus: MenuConfig[] }).menus;
+  }
+
+  async sendMenu(property: string, items: MenuItem[]): Promise<Record<string, number>> {
+    return (await this.post('/integration/worker/menu', { property, items })) as Record<string, number>;
   }
 
   async report(jobId: string, result: JobResult): Promise<void> {

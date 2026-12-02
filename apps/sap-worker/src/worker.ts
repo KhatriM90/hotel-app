@@ -106,6 +106,7 @@ export class IntegrationWorker {
     private readonly sl: ServiceLayerClient,
     private readonly opts: { batchSize: number; idlePollMs: number },
     private readonly log: Logger = jsonLogger,
+    private readonly menu?: { tick(): Promise<void> },
   ) {}
 
   /** Claims one batch and processes it in order. Returns the number of jobs handled. */
@@ -131,6 +132,7 @@ export class IntegrationWorker {
     while (!this.stopped) {
       try {
         const handled = await this.runOnce();
+        if (handled === 0) await this.menu?.tick(); // postings first
         backoff = this.opts.idlePollMs;
         if (handled === 0) await this.sleep(this.opts.idlePollMs);
       } catch (err) {

@@ -48,6 +48,49 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
     expect(a.status).toBe('pending');
   });
 
+  it('builds K1 outlet menus from SAP items, keeps staff marks, retires removed items and refuses a short list', async () => {
+    const send = (items: unknown[], status = 200) =>
+      request(http).post('/api/integration/worker/menu').set(worker).send({ property: 'K1', items }).expect(status);
+    const cfg = await request(http).post('/api/integration/worker/menu-config').set(worker).send({}).expect(200);
+    expect(cfg.body.menus).toHaveLength(1);
+    expect(cfg.body.menus[0]).toMatchObject({ property: 'K1', priceList: 1 });
+
+    const beer = { code: 'K1-BR9001', name: 'SAP TEST BEER', group: 'BEERS', netPrice: '317.8000' };
+    const wine = { code: 'K1-BR9002', name: 'SAP TEST WINE', group: 'WINES', netPrice: '291.5800' };
+    const dish = { code: 'K1-RS9001', name: 'SAP TEST DISH', group: 'SIDE DISH', netPrice: '677.9600' };
+    const first = await send([beer, wine, dish, { ...beer, code: 'SW-BR9001' }, { ...beer, code: 'K1-BR9003', netPrice: '0.42' }, { ...beer, code: 'K1-KT9001', group: 'KITCHEN INGREDIENTS' }]);
+    expect(first.body).toMatchObject({ items: 3, retired: 0, skipped: 3 });
+    expect((await send([beer, wine, dish])).body).toMatchObject({ written: 0, priced: 0, retired: 0 });
+
+    const owner = await ownerClient();
+    try {
+      const at = async (outlet: string) =>
+        (await owner.query(
+          `SELECT mi.code, mp.price::text AS price, mp.is_available, mi.is_active FROM outlet_menu_prices mp JOIN menu_items mi ON mi.id = mp.item_id
+            JOIN outlets o ON o.id = mp.outlet_id WHERE o.code = $1 AND mi.sap_managed ORDER BY 1`, [outlet])).rows;
+      expect(await at('K1-COCKTAIL')).toMatchObject([{ code: 'K1-BR9001', price: '375.00' }, { code: 'K1-BR9002', price: '340.00' }]);
+      expect(await at('K1-KITCHEN')).toMatchObject([{ code: 'K1-RS9001', price: '800.00' }]);
+      expect(await at('SW-MAINBAR')).toEqual([]);
+
+      const menu = await request(http).get('/api/properties/K1/pos/outlets/K1-SPICE/menu').set('Authorization', `Bearer ${await login(app, 'k1.manager')}`).expect(200);
+      expect(menu.body.items.map((i: { code: string }) => i.code).sort()).toEqual(['K1-BR9001', 'K1-BR9002']);
+      expect(menu.body.categories.map((c: { code: string }) => c.code)).toEqual(['SAP-BEERS', 'SAP-WINES']);
+
+      await owner.query(`UPDATE outlet_menu_prices SET is_available = false WHERE item_id = (SELECT id FROM menu_items WHERE code = 'K1-BR9001')`);
+      expect((await send([{ ...beer, netPrice: '338.9800' }, wine])).body).toMatchObject({ retired: 1 });
+      expect((await at('K1-COCKTAIL'))[0]).toMatchObject({ code: 'K1-BR9001', price: '400.00', is_available: false });
+      expect((await at('K1-KITCHEN'))[0]).toMatchObject({ is_active: false });
+
+      await send([], 409);
+      await request(http).post('/api/integration/worker/menu').set(worker).send({ property: 'SW', items: [beer] }).expect(404);
+      await request(http).post('/api/integration/worker/menu').send({ property: 'K1', items: [beer] }).expect(401);
+    } finally {
+      // Other suites sell the demo menu at these outlets.
+      await owner.query('UPDATE menu_items SET is_active = false WHERE sap_managed');
+      await owner.end();
+    }
+  });
+
   it('rejects the worker API without the worker token', async () => {
     await request(http).post('/api/integration/worker/claim').send({ workerId: 'hq-1' }).expect(401);
     await request(http)

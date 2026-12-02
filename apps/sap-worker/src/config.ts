@@ -5,6 +5,8 @@ export interface WorkerConfig {
   workerId: string;
   batchSize: number;
   idlePollMs: number;
+  /** How often the POS menu is refreshed from SAP; 0 turns it off. */
+  menuSyncMs: number;
   serviceLayer: {
     /** e.g. https://sap-hq.local:50000/b1s/v2 — stays on the HQ LAN. */
     baseUrl: string;
@@ -30,6 +32,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     workerId: env.WORKER_ID ?? 'hq-worker-1',
     batchSize: Number(env.WORKER_BATCH_SIZE ?? 10),
     idlePollMs: Number(env.WORKER_IDLE_POLL_MS ?? 5000),
+    menuSyncMs: Number(env.WORKER_MENU_SYNC_MS ?? 300_000),
     serviceLayer: {
       baseUrl: required(env, 'SL_BASE_URL').replace(/\/$/, ''),
       companyDb: required(env, 'SL_COMPANY_DB'),

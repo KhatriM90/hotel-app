@@ -144,6 +144,16 @@ export class ServiceLayerClient {
     return result;
   }
 
+  /** Every row of a query that already has a $select and $orderby, 500 at a time. */
+  async list<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    for (;;) {
+      const page = (await this.call('GET', `${path}&$skip=${out.length}&$top=500`)) as { value: T[] };
+      out.push(...page.value);
+      if (page.value.length < 500) return out;
+    }
+  }
+
   async create(entity: string, document: Record<string, unknown>): Promise<SapDocumentRef> {
     const created = (await this.call('POST', entity, document)) as SapDocumentRef;
     return { DocEntry: created.DocEntry, DocNum: created.DocNum ?? null };

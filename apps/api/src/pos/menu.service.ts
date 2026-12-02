@@ -43,6 +43,12 @@ export class PosMenuService {
       const outlet = await outletByCode(q, propertyId, outletCode);
       const local = await localNow(q, propertyId);
       const hours = await this.liquorWindows(q, outlet.id);
+      // Once SAP items are on an outlet's menu, only they are shown: the demo items do not exist in SAP.
+      const { rows: [sap] } = await q.query<{ on: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM outlet_menu_prices mp JOIN menu_items mi ON mi.id = mp.item_id AND mi.is_active AND mi.sap_managed
+                         WHERE mp.outlet_id = $1) AS "on"`,
+        [outlet.id],
+      );
       const { rows: items } = await q.query(
         `SELECT mp.id AS "priceId", mi.id AS "itemId", mi.code, mi.name, mi.description, mi.image_url AS "imageUrl",
                 mc.code AS "categoryCode", mi.is_alcohol AS "isAlcohol", mp.portion_id AS "portionId", pt.code AS "portionCode",
@@ -54,15 +60,15 @@ export class PosMenuService {
            JOIN menu_items mi ON mi.id = mp.item_id AND mi.is_active
            JOIN menu_item_portions pt ON pt.id = mp.portion_id
            JOIN menu_categories mc ON mc.id = mi.category_id AND mc.is_active
-          WHERE mp.outlet_id = $1
+          WHERE mp.outlet_id = $1 AND mi.sap_managed = $2
           ORDER BY mc.sort_order, mp.sort_order, mi.name, pt.sort_order`,
-        [outlet.id],
+        [outlet.id, sap.on],
       );
       const { rows: categories } = await q.query(
         `SELECT DISTINCT mc.code, mc.name, mc.route, mc.sort_order AS "sortOrder"
            FROM outlet_menu_prices mp JOIN menu_items mi ON mi.id = mp.item_id JOIN menu_categories mc ON mc.id = mi.category_id
-          WHERE mp.outlet_id = $1 AND mc.is_active ORDER BY mc.sort_order, mc.code`,
-        [outlet.id],
+          WHERE mp.outlet_id = $1 AND mc.is_active AND mi.is_active AND mi.sap_managed = $2 ORDER BY mc.sort_order, mc.code`,
+        [outlet.id, sap.on],
       );
       const { rows: modifierGroups } = await q.query(
         `SELECT g.code, g.name, g.min_select AS "minSelect", g.max_select AS "maxSelect",
