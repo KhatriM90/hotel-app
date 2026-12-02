@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenCounter, customerLine, evenShare, KRA_PIN, newlyReady, sentMessage, tileClass } from './waiter';
+import { canOpenCounter, customerLine, evenShare, KRA_PIN, newlyReady, sapLabel, sentMessage, tileClass } from './waiter';
 
 describe('split evenly', () => {
   it('gives each person a share rounded down to the cent', () => {
@@ -16,6 +16,15 @@ describe('tile colours', () => {
     expect(tileClass('MAINS')).toBe('t-food');
     expect(tileClass('NEWCAT')).toBe(tileClass('NEWCAT'));
     expect(tileClass('NEWCAT')).toMatch(/^t-/);
+  });
+});
+
+describe('SAP status', () => {
+  it('says where the bill stands, and nothing when nothing goes to SAP', () => {
+    expect(sapLabel({ sapStatus: 'posted', sapDocNum: 15138 })).toBe('SAP 15138');
+    expect(sapLabel({ sapStatus: 'waiting' })).toBe('Waiting for SAP');
+    expect(sapLabel({ sapStatus: 'failed' })).toBe('SAP failed');
+    expect(sapLabel({ sapStatus: null })).toBe('');
   });
 });
 

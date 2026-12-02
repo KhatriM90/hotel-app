@@ -6,7 +6,7 @@ import { requestContext } from '../db/request-context';
 import { ApprovalsService } from '../frontoffice/approvals.service';
 import { ApprovalInputT, conflict } from '../frontoffice/common';
 import { NumberingService } from '../numbering/numbering.service';
-import { actorId, outletByCode } from './common';
+import { actorId, outletByCode, SAP_STATUS_SQL } from './common';
 import { PosDaysService } from './days.service';
 
 export interface CashMovementInput {
@@ -245,11 +245,23 @@ export class PosShiftsService {
          FROM cash_movements m LEFT JOIN users u ON u.id = m.created_by WHERE m.shift_id = $1 ORDER BY m.created_at`,
       [shiftId],
     );
+    // The cashier's own bills in this shift, with one total. No split by tender:
+    // that would reveal what the drawer should hold before the blind count.
+    const { rows: sales } = await q.query<{ total: string }>(
+      `SELECT c.id, c.number, c.settlement, c.closed_at AS "closedAt", tot.total::text AS total, ${SAP_STATUS_SQL}
+         FROM pos_checks c JOIN pos_check_totals tot ON tot.check_id = c.id
+         JOIN cashier_shifts s ON s.outlet_id = c.outlet_id AND s.user_id = c.closed_by
+        WHERE s.id = $1 AND s.property_id = $2 AND c.status = 'closed'
+          AND c.closed_at >= s.opened_at AND c.closed_at <= coalesce(s.closed_at, now())
+        ORDER BY c.closed_at DESC`,
+      [shiftId, propertyId],
+    );
+    const salesTotal = Money.sum(sales.map((x) => Money.of(x.total))).toString();
     if (!showExpected || shift.status === 'open') {
       // Blind count: nothing that reveals what the drawer should hold.
       const { expectedAmount: _e, variance: _v, ...blind } = shift;
-      return { ...blind, movements };
+      return { ...blind, movements, sales, salesTotal };
     }
-    return { ...shift, movements, breakdown: await this.expected(q, { id: shiftId, openingFloat: shift.openingFloat as string }) };
+    return { ...shift, movements, sales, salesTotal, breakdown: await this.expected(q, { id: shiftId, openingFloat: shift.openingFloat as string }) };
   }
 }

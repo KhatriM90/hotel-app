@@ -55,6 +55,8 @@ interface CheckSummary {
   status?: string;
   closedAt?: string | null;
   settlement?: string | null;
+  sapStatus?: 'waiting' | 'posted' | 'failed' | null;
+  sapDocNum?: number | null;
   total: string;
   balance: string;
   unsentLines: number;
@@ -317,6 +319,13 @@ export class WaiterApp {
     const others = all.filter((c) => !c.tableCode);
     const pending = this.queue.list();
     const counter = canOpenCounter(m.outlet, api.session?.user.roles ?? []);
+    // Only managers hear about a sale SAP refused; the reason is in the back office (SAP postings).
+    let sapFailed: string[] = [];
+    if ((api.session?.user.roles ?? []).some((r) => ['owner', 'area_manager', 'manager'].includes(r))) {
+      const closed = await api.get<CheckSummary[]>(`${this.pos}/outlets/${this.outletCode}/checks?status=closed`).catch(() => [] as CheckSummary[]);
+      if (this.check) return;
+      sapFailed = closed.filter((c) => c.sapStatus === 'failed').map((c) => c.number);
+    }
     const label = (c: CheckSummary) => (c.tableCode ? `Table ${c.tableCode}` : c.tabName ?? (c.roomNumber ? `Room ${c.roomNumber}` : c.serviceType.replace('_', ' ')));
     const card = (c: CheckSummary) => `<li><button class="check-card ${c.readyLines ? 'ready' : ''}" data-open="${esc(c.id)}">
         <strong>${esc(label(c))}</strong><em>KSh ${kes(c.balance)}</em>
@@ -333,6 +342,7 @@ export class WaiterApp {
         <button class="ghost" data-act="refresh">↻ Refresh</button>
       </div>
       ${pending.length ? `<div class="banner">${pending.length} action(s) waiting to be sent${pending.some((p) => p.error) ? ' · some were refused' : ''}</div>` : ''}
+      ${sapFailed.length ? `<div class="banner">SAP did not accept ${esc(sapFailed.join(', '))}. See SAP postings in the back office.</div>` : ''}
       <div class="new-checks">
         ${counter && m.outlet.serviceTypes.includes('counter') ? '<button class="tile-btn t-go" data-new="counter">＋ Counter sale</button>' : ''}
         ${counter && m.outlet.serviceTypes.includes('table') ? '<button class="tile-btn t-tab" data-new="tab">＋ Bar tab</button>' : ''}
@@ -1062,7 +1072,7 @@ export class WaiterApp {
       `<div class="pick-list">${closed
         .map((c, i) => `<label class="radio"><input type="radio" name="id" value="${esc(c.id)}" ${i ? '' : 'checked'}>
           ${esc(c.number)} · ${esc(c.tableCode ? `Table ${c.tableCode}` : c.tabName ?? (c.roomNumber ? `Room ${c.roomNumber}` : c.serviceType.replace('_', ' ')))} ·
-          ${esc(c.waiter)} · KSh ${kes(c.total)} · ${esc(settled[c.settlement ?? ''] ?? '')}${c.closedAt ? ` · ${new Date(c.closedAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}` : ''}</label>`)
+          ${esc(c.waiter)} · KSh ${kes(c.total)} · ${esc(settled[c.settlement ?? ''] ?? '')}${c.closedAt ? ` · ${new Date(c.closedAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}` : ''}${sapLabel(c) ? ` · ${esc(sapLabel(c))}` : ''}</label>`)
         .join('')}</div>`,
       { submit: 'Open' },
     );
@@ -1251,7 +1261,7 @@ export class WaiterApp {
   // Cash shift (POS-13)
   // ---------------------------------------------------------------------------
   private async shiftDialog(): Promise<void> {
-    type Shift = { id: string; number: string; outletName: string; openingFloat: string; openedAt: string; movements: Array<{ kind: string; amount: string; reason: string }> };
+    type Shift = { id: string; number: string; outletName: string; openingFloat: string; openedAt: string; movements: Array<{ kind: string; amount: string; reason: string }>; sales: Array<Pick<CheckSummary, 'number' | 'settlement' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'>>; salesTotal: string };
     const current = await api.get<Shift | ''>(`${this.pos}/shifts/current`);
     if (!current) {
       const res = await modal('Open cash shift', `<p>Count the float in the drawer at ${esc(this.menu!.outlet.name)}.</p><label>Opening float (KES)<input name="float" inputmode="decimal" required pattern="\\d+(\\.\\d{1,2})?"></label>`, {
@@ -1266,6 +1276,8 @@ export class WaiterApp {
       `Shift ${current.number}`,
       `<p>${esc(current.outletName)} · float ${kes(current.openingFloat)} · opened ${esc(new Date(current.openedAt).toLocaleTimeString())}</p>
        ${current.movements.length ? `<ul>${current.movements.map((m) => `<li>${esc(m.kind.replace('_', ' '))} ${kes(m.amount)}: ${esc(m.reason)}</li>`).join('')}</ul>` : ''}
+       <p><strong>My sales this shift: ${current.sales.length} bill${current.sales.length === 1 ? '' : 's'} · KSh ${kes(current.salesTotal)}</strong></p>
+       ${current.sales.length ? `<ul class="shift-sales">${current.sales.map((s) => `<li>${esc(s.number)} · KSh ${kes(s.total)}${s.closedAt ? ` · ${esc(new Date(s.closedAt).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }))}` : ''}${sapLabel(s) ? ` · ${esc(sapLabel(s))}` : ''}</li>`).join('')}</ul>` : ''}
        <label>Action<select name="action">
          <option value="drop">Cash drop to safe</option><option value="paid_in">Paid in</option><option value="paid_out">Paid out (manager)</option>
          <option value="close">Count and close shift</option></select></label>
@@ -1284,6 +1296,13 @@ export class WaiterApp {
     await withSignOff((extra) => api.post(`${this.pos}/shifts/current/movements`, { kind: res.action, amount: res.amount, reason: res.reason, ...extra }));
     toast('Recorded', 'ok');
   }
+}
+
+/** A bill's SAP status as staff read it; empty when nothing goes to SAP (e.g. room charges). */
+export function sapLabel(c: { sapStatus?: string | null; sapDocNum?: number | null }): string {
+  if (c.sapStatus === 'posted') return c.sapDocNum ? `SAP ${c.sapDocNum}` : 'In SAP';
+  if (c.sapStatus === 'failed') return 'SAP failed';
+  return c.sapStatus === 'waiting' ? 'Waiting for SAP' : '';
 }
 
 function groupItems(rows: MenuRow[]): Array<{ itemId: string; rows: MenuRow[] }> {

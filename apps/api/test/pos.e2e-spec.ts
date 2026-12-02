@@ -465,6 +465,23 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
           cardCode: 'C0007', method: 'MPESA', transferSum: '350.00', appliesTo: [{ invoiceRef: check.number, amount: '350.00' }],
         });
         expect(rows[1].payload).not.toHaveProperty('cashSum');
+
+        // The bill's SAP status on the POS follows both documents.
+        const onPos = async () => (await api('k1.cashier').get(`${POS}/outlets/K1-COCKTAIL/checks?status=closed`).expect(200)).body.find((x: { id: string }) => x.id === check.id);
+        expect(await onPos()).toMatchObject({ sapStatus: 'waiting', sapDocNum: null });
+        const set = (ref: string, sql: string) => owner.query(`UPDATE integration_outbox SET ${sql} WHERE external_ref = $1`, [ref]);
+        await set(check.number, "status = 'posted', sap_doc_entry = 1, sap_doc_num = 15138, posted_at = now()");
+        expect(await onPos()).toMatchObject({ sapStatus: 'waiting', sapDocNum: 15138 });
+        await set(`${check.number}-PAY-MPESA`, "status = 'dead', last_error = 'test'");
+        expect(await onPos()).toMatchObject({ sapStatus: 'failed' });
+        await set(`${check.number}-PAY-MPESA`, "status = 'posted', sap_doc_entry = 2, sap_doc_num = 15222, posted_at = now()");
+        expect(await onPos()).toMatchObject({ sapStatus: 'posted', sapDocNum: 15138 });
+
+        // The cashier sees the bill in their own shift, without a tender split.
+        const mine = (await api('k1.cashier').get(`${POS}/shifts/current`).expect(200)).body;
+        expect(mine.sales.map((x: { number: string }) => x.number)).toContain(check.number);
+        expect(mine.salesTotal).toBe('1350.00');
+        expect(mine).not.toHaveProperty('breakdown');
       } finally {
         await owner.end();
       }
