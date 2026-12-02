@@ -8,6 +8,7 @@ import { RequestContext } from '../db/request-context';
 import { Idempotent } from '../idempotency/idempotency';
 import { NumberingService } from '../numbering/numbering.service';
 import { JobResult, OutboxService, OutboxStatus } from './outbox.service';
+import { SapMenuService } from './sap-menu.service';
 
 const ClaimSchema = z.object({
   workerId: z.string().regex(/^[A-Za-z0-9._-]{3,64}$/),
@@ -30,14 +31,42 @@ const ResultSchema = z.discriminatedUnion('outcome', [
   }),
 ]);
 
+const MenuSchema = z.object({
+  property: z.string().regex(/^[A-Z0-9]{2,8}$/),
+  items: z
+    .array(
+      z.object({
+        code: z.string().min(2).max(50),
+        name: z.string().trim().min(1).max(120),
+        group: z.string().min(1).max(60),
+        netPrice: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/),
+      }),
+    )
+    .max(5000),
+});
+
 /** Pull API for the HQ integration worker (outbound HTTPS from HQ only, brief §12). */
 @Controller('integration/worker')
 @WorkerOnly()
 export class WorkerController {
   constructor(
     private readonly outbox: OutboxService,
+    private readonly menu: SapMenuService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /** Which properties take their POS menu from SAP, with price list and item groups. */
+  @Post('menu-config')
+  @HttpCode(200)
+  menuConfig() {
+    return this.menu.config();
+  }
+
+  @Post('menu')
+  @HttpCode(200)
+  syncMenu(@Body(new ZodPipe(MenuSchema)) body: z.infer<typeof MenuSchema>) {
+    return this.menu.sync(body.property, body.items);
+  }
 
   @Post('claim')
   @HttpCode(200)
