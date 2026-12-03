@@ -79,6 +79,50 @@ export class PosReportsService {
     });
   }
 
+  /**
+   * Cashier departmental sales (K1, 3 Dec 2026): each bill counts for the person
+   * who ran it, split by department (charge code) and menu group with net, VAT,
+   * levy and gross; money by method counts for the person who took it. Same
+   * revenue rule as the sales report: closed checks, house accounts left out.
+   */
+  async cashierDepartmental(propertyId: string, input: { from: string; to: string; outletCode?: string }) {
+    return this.db.tx(async (q) => {
+      const outletId = input.outletCode ? (await outletByCode(q, propertyId, input.outletCode, false)).id : null;
+      const params = [propertyId, input.from, input.to, outletId];
+      const scope = 'c.property_id = $1 AND c.business_date BETWEEN $2 AND $3 AND ($4::uuid IS NULL OR c.outlet_id = $4)';
+      const { rows: groups } = await q.query<Record<string, string | number>>(
+        `SELECT u.display_name AS cashier, cc.name AS department, coalesce(mc.name, 'Other') AS "group",
+                count(DISTINCT c.id)::int AS bills, trim_scale(sum(l.quantity))::text AS quantity,
+                sum(l.net_amount)::numeric(18,2)::text AS net, sum(x.levy)::numeric(18,2)::text AS levy,
+                (sum(l.tax_amount) - sum(x.levy))::numeric(18,2)::text AS vat, sum(l.amount)::numeric(18,2)::text AS gross
+           FROM pos_checks c JOIN users u ON u.id = c.waiter_id
+           JOIN pos_check_lines l ON l.check_id = c.id AND l.status NOT IN ('cancelled', 'wasted')
+           JOIN charge_codes cc ON cc.code = l.charge_code
+           LEFT JOIN menu_items mi ON mi.id = l.item_id LEFT JOIN menu_categories mc ON mc.id = mi.category_id
+           CROSS JOIN LATERAL (SELECT coalesce(sum((t->>'amount')::numeric) FILTER (WHERE t->>'code' = 'C1'), 0) AS levy
+                                 FROM jsonb_array_elements(l.taxes) t) x
+          WHERE ${scope} AND c.status = 'closed' AND c.settlement <> 'house_account'
+          GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
+        params,
+      );
+      const { rows: payments } = await q.query<{ cashier: string; method: string; count: number; amount: string }>(
+        `SELECT u.display_name AS cashier, pp.tender::text AS method, count(*)::int AS count, sum(pp.amount)::numeric(18,2)::text AS amount
+           FROM pos_payments pp JOIN pos_checks c ON c.id = pp.check_id JOIN users u ON u.id = pp.received_by
+          WHERE ${scope} AND pp.status = 'confirmed' AND c.status = 'closed'
+          GROUP BY 1, 2
+         UNION ALL
+         SELECT u.display_name, 'room_charge', count(*)::int, sum(rc.amount)::numeric(18,2)::text
+           FROM pos_room_charges rc JOIN pos_checks c ON c.id = rc.check_id JOIN users u ON u.id = rc.posted_by
+          WHERE ${scope} AND c.status = 'closed'
+            AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = rc.id)
+          GROUP BY 1
+          ORDER BY 1, 2`,
+        params,
+      );
+      return { from: input.from, to: input.to, outletCode: input.outletCode ?? null, groups, payments };
+    });
+  }
+
   /** Cash shifts whose trading day falls in the period (POS-13, RPT-04 cashier variance). */
   async shifts(propertyId: string, input: { from: string; to: string; outletCode?: string }) {
     return this.db.tx(async (q) => {

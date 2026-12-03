@@ -227,6 +227,66 @@ export function cashShiftsReport(rows: Json[], from: string, to: string, meta: M
   };
 }
 
+/** Cashier departmental sales (K1, 3 Dec 2026): one grid, then the detail by group and by payment method. */
+export function cashierDepartmentalReport(data: Json, meta: Meta, outletName: string | null): Report {
+  const groups = data.groups as Json[];
+  const payments = data.payments as Json[];
+  const sum = (rows: Json[], k: string) => Money.sum(rows.map((r) => Money.of(String(r[k] ?? '0')))).toString();
+  const cashiers = [...new Set([...groups.map((g) => g.cashier as string), ...payments.map((p) => p.cashier as string)])].sort();
+  const departments = [...new Set(groups.map((g) => g.department as string))].sort();
+  const deptKey = (d: string) => `d_${departments.indexOf(d)}`;
+  const METHODS: Array<[string, string]> = [['cash', 'Cash'], ['mpesa', 'M-PESA'], ['card', 'Card'], ['bank_transfer', 'Bank'], ['other', 'Other'], ['room_charge', 'Room charge']];
+  const used = METHODS.filter(([m]) => payments.some((p) => p.method === m));
+  const gridRows = cashiers.map((c) => {
+    const mine = groups.filter((g) => g.cashier === c);
+    return { cashier: c, ...Object.fromEntries(departments.map((d) => [deptKey(d), sum(mine.filter((g) => g.department === d), 'gross')])), total: sum(mine, 'gross') };
+  });
+  const payRows = cashiers.map((c) => {
+    const mine = payments.filter((p) => p.cashier === c);
+    return { cashier: c, ...Object.fromEntries(used.map(([m]) => [m, sum(mine.filter((p) => p.method === m), 'amount')])), total: sum(mine, 'amount') };
+  });
+  return {
+    key: 'cashier-departmental',
+    title: 'Cashier departmental sales',
+    ...meta,
+    period: period(data.from, data.to),
+    filters: [`Outlet: ${outletName ?? 'All outlets'}`],
+    landscape: true,
+    sections: [
+      {
+        title: 'Sales by cashier and department',
+        columns: [{ key: 'cashier', label: 'Cashier' }, ...departments.map((d) => ({ key: deptKey(d), label: d, kind: 'money' as const })), { key: 'total', label: 'Total', kind: 'money' }],
+        rows: gridRows,
+        totals: { cashier: 'All cashiers', ...Object.fromEntries(departments.map((d) => [deptKey(d), sum(gridRows, deptKey(d))])), total: sum(gridRows, 'total') },
+      },
+      {
+        title: 'Sales by cashier, department and group',
+        columns: [
+          { key: 'cashier', label: 'Cashier' },
+          { key: 'department', label: 'Department' },
+          { key: 'group', label: 'Group' },
+          { key: 'bills', label: 'Bills', kind: 'number' },
+          { key: 'quantity', label: 'Qty', kind: 'number' },
+          { key: 'net', label: 'Net', kind: 'money' },
+          { key: 'vat', label: 'VAT', kind: 'money' },
+          { key: 'levy', label: 'Levy', kind: 'money' },
+          { key: 'gross', label: 'Gross', kind: 'money' },
+        ],
+        rows: groups,
+        totals: { cashier: 'Total', net: sum(groups, 'net'), vat: sum(groups, 'vat'), levy: sum(groups, 'levy'), gross: sum(groups, 'gross') },
+      },
+      {
+        title: 'Money taken by cashier and method',
+        columns: [{ key: 'cashier', label: 'Cashier' }, ...used.map(([m, l]) => ({ key: m, label: l, kind: 'money' as const })), { key: 'total', label: 'Total', kind: 'money' }],
+        rows: payRows,
+        totals: { cashier: 'All cashiers', ...Object.fromEntries(used.map(([m]) => [m, sum(payRows, m)])), total: sum(payRows, 'total') },
+        note: 'Money counts for the person who took it, a room charge for the person who posted it; sales count for the person who ran the bill, so the two can differ per cashier.',
+      },
+    ],
+    notes: ['Sales: closed bills by trading date, after discounts; house accounts are not sales. Net is before VAT (16%) and the catering levy (2%). Amounts in KES.'],
+  };
+}
+
 const hotelDayColumns = [
   { key: 'date', label: 'Date', kind: 'date' as const },
   { key: 'availableRooms', label: 'Available', kind: 'number' as const },
