@@ -214,16 +214,17 @@ KRA PIN `P000598390N`; SAP branches K1 Parklands = 1, Small World = 4, Kahama = 
 ## Still open
 
 - **Outlets with no warehouse of their own:** K1 Laundry, K1 Other Sales, K1 Rental; SW Complimentary, SW Massage; KM Laundry, KM Swimming Pool. Service outlets may need none. (K1 Guinness and Flavour got theirs on 3 Dec 2026, below.)
-- **Main Bar (warehouse 01):** on K1's list of 3 Dec 2026 but the app has no Main Bar outlet; waiting on Manish whether to add one and which SAP customer it posts to. Staff Kitchen (7) still has no outlet.
+- **Warehouse 01 is the main store, not a bar** (Manish, 3 Dec 2026): it gets no outlet and stays off the bar list. Staff Kitchen (7) still has no outlet.
 - The legal entity name.
 - Pitcher & Butch is set up as a restaurant that sells alcohol, and SWCC Complimentary as a non-revenue outlet. Both are guesses to confirm.
 
 ## K1 notes (Manish Khatri, 3 Dec 2026)
 
-- **Warehouses** (migration `0027`): Main Bar 01, Spice 02, Heaven 03, Shed 04, Klub Koffee 05, Kitchen 06, Cocktail 08, Flavour (shisha) 12, Games 31, Soccer City 35, Guinness 40. Changed: Heaven 40 → 03, Guinness none → 40, Flavour none → 12.
+- **Warehouses** (migration `0027`): Spice 02, Heaven 03, Shed 04, Klub Koffee 05, Kitchen 06, Cocktail 08, Flavour (shisha) 12, Games 31, Soccer City 35, Guinness 40. Changed: Heaven 40 → 03, Guinness none → 40, Flavour none → 12.
 - **Preparation and serving choice:** food from SAP gets an optional Dry / Choma / Wet choice and drinks an optional Cold / Warm choice, printed on the kitchen and bar tickets. Packaging, Klub Koffee, cigarettes and shisha get none. Set per SAP item group (`sap_menu_groups.modifier_group_code`).
 - **No payment codes after the shift closes:** someone whose shift for the business day is closed cannot take or confirm an M-PESA, card or bank payment until they open a new shift (`shift_closed`). Staff who never run a shift (waiters) are not affected; cash still needs an open shift.
-- **Still to decide:** what "from the bars you can post to any locations" should do, and whether a room transfer waits for approval or gets a cancel afterwards.
+- **Bars can post to any location:** already the case, no change (Manish, 3 Dec 2026).
+- **Still to decide:** whether a room transfer waits for approval or gets a cancel afterwards.
 
 ## Front desk changes after the client demo (5 Nov 2026)
 
