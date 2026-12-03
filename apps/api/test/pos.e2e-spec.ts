@@ -565,6 +565,15 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       const reviewed = await api('k1.manager').post(`${POS}/shifts/${shiftId}/review`, { note: 'Short 50, cashier to repay' }).expect(200);
       expect(reviewed.body).toMatchObject({ reviewedBy: 'K1 manager', reviewNote: 'Short 50, cashier to repay' });
 
+      // Shift closed: no more payment codes on it, until a new shift opens (K1, 3 Dec 2026).
+      const late = await openCheck('k1.cashier', 'K1-COCKTAIL');
+      await add('k1.cashier', late.id, [{ portionId: (await item('K1-COCKTAIL', 'SD-WATER')).portionId, quantity: '1' }]).expect(200);
+      const refused = await api('k1.cashier').post(`${POS}/checks/${late.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '120.00', reference: uniqueKey('QLATE') }] }).expect(409);
+      expect(refused.body.error).toBe('shift_closed');
+      const next = await api('k1.cashier').post(`${POS}/shifts`, { outletCode: 'K1-COCKTAIL', openingFloat: '0.00' }).expect(201);
+      await api('k1.cashier').post(`${POS}/checks/${late.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '120.00', reference: uniqueKey('QLATE') }] }).expect(200);
+      await api('k1.cashier').post(`${POS}/shifts/${next.body.id}/close`, { countedAmount: '0.00' }).expect(200);
+
       const owner = await ownerClient();
       try {
         await expect(owner.query(`UPDATE cashier_shifts SET counted_amount = 4450 WHERE id = $1`, [shiftId])).rejects.toThrow(/finalised/);

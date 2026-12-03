@@ -87,6 +87,21 @@ export class PosSettlementService {
     return rows[0]?.id ?? null;
   }
 
+  /**
+   * Staff who closed their shift for the day cannot go on claiming M-PESA,
+   * card or bank codes until they open a new one (K1, 3 Dec 2026). Waiters
+   * who never run a shift keep taking those payments as before.
+   */
+  private async refuseAfterShiftClosed(q: Queryable, propertyId: string, businessDate: string) {
+    const { rows: [closed] } = await q.query<{ number: string }>(
+      `SELECT s.number FROM cashier_shifts s JOIN pos_outlet_days d ON d.id = s.outlet_day_id
+        WHERE s.property_id = $1 AND s.user_id = $2 AND s.status <> 'open' AND d.business_date = $3
+        ORDER BY s.closed_at DESC NULLS LAST LIMIT 1`,
+      [propertyId, actorId(), businessDate],
+    );
+    if (closed) throw conflict(`Your shift ${closed.number} is closed; open a new shift before taking more payments`, 'shift_closed');
+  }
+
   // -------------------------------------------------------------------------
   // Payments (POS-10)
   // -------------------------------------------------------------------------
@@ -100,10 +115,11 @@ export class PosSettlementService {
       if (remaining.compare(0) <= 0) {
         throw conflict(Money.of(t.pending).isZero() ? `Nothing is due on ${check.number}` : `The rest of ${check.number} is awaiting a pending payment`, 'nothing_due');
       }
-      const shiftId = tenders.some((x) => x.tender === 'cash') ? await this.openShift(q, propertyId) : null;
+      const shiftId = await this.openShift(q, propertyId);
       if (tenders.some((x) => x.tender === 'cash') && !shiftId) {
         throw conflict('Open your cashier shift before taking cash (POS-13)', 'no_open_shift');
       }
+      if (!shiftId) await this.refuseAfterShiftClosed(q, propertyId, check.businessDate);
       let change = Money.zero();
       for (const [i, x] of tenders.entries()) {
         const amount = Money.of(x.amount);
@@ -146,6 +162,7 @@ export class PosSettlementService {
       const { rows: [p] } = await q.query<{ status: string }>('SELECT status FROM pos_payments WHERE id = $1 FOR UPDATE', [paymentId]);
       if (p.status !== 'pending') throw conflict(`Payment is already ${p.status}`, 'payment_final');
       if (outcome === 'confirmed') {
+        if (!(await this.openShift(q, propertyId))) await this.refuseAfterShiftClosed(q, propertyId, check.businessDate);
         await q.query(`UPDATE pos_payments SET status = 'confirmed', confirmed_at = now(), confirmed_by = $2 WHERE id = $1`, [paymentId, actorId()]);
       } else {
         await q.query(`UPDATE pos_payments SET status = 'failed', failed_reason = $2 WHERE id = $1`, [paymentId, reason ?? 'Not received']);

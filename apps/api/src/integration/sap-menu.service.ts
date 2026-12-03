@@ -111,6 +111,14 @@ export class SapMenuService {
           ON CONFLICT (item_id, code) DO NOTHING`,
         [json],
       );
+      // Preparation (Dry/Choma/Wet) or serving (Cold/Warm) choice, from the item group.
+      await q.query(
+        `INSERT INTO menu_item_modifier_groups (item_id, group_id, sort_order)
+         SELECT m.id, mg.id, 0 FROM ${src} JOIN menu_items m ON m.code = x.code AND m.sap_managed
+           JOIN sap_menu_groups g ON g.group_name = x."group" JOIN modifier_groups mg ON mg.code = g.modifier_group_code
+          ON CONFLICT DO NOTHING`,
+        [json],
+      );
       const { rowCount: priced } = await q.query(
         `INSERT INTO outlet_menu_prices AS mp (property_id, outlet_id, item_id, portion_id, price)
          SELECT s.property_id, s.outlet_id, m.id, pt.id, x.price

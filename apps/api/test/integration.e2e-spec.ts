@@ -76,6 +76,15 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
       const menu = await request(http).get('/api/properties/K1/pos/outlets/K1-SPICE/menu').set('Authorization', `Bearer ${manager}`).expect(200);
       expect(menu.body.items.map((i: { code: string }) => i.code).sort()).toEqual(['K1-BR9001', 'K1-BR9002']);
       expect(menu.body.categories.map((c: { code: string }) => c.code)).toEqual(['SAP-BEERS', 'SAP-WINES']);
+      // Drinks get Cold/Warm and food Dry/Choma/Wet, both optional (K1, 3 Dec 2026).
+      expect(menu.body.items.find((i: { code: string }) => i.code === 'K1-BR9001').modifierGroups).toEqual(['SERVE']);
+      expect(menu.body.modifierGroups).toEqual([
+        expect.objectContaining({ code: 'SERVE', minSelect: 0, maxSelect: 1, options: [expect.objectContaining({ name: 'Cold' }), expect.objectContaining({ name: 'Warm' })] }),
+      ]);
+      const { rows: prep } = await owner.query(
+        `SELECT g.code FROM menu_item_modifier_groups ig JOIN modifier_groups g ON g.id = ig.group_id JOIN menu_items mi ON mi.id = ig.item_id WHERE mi.code = 'K1-RS9001'`,
+      );
+      expect(prep).toEqual([{ code: 'PREP' }]);
 
       await owner.query(`UPDATE outlet_menu_prices SET is_available = false WHERE item_id = (SELECT id FROM menu_items WHERE code = 'K1-BR9001')`);
       expect((await send([{ ...beer, netPrice: '338.9800' }, wine])).body).toMatchObject({ retired: 1 });
