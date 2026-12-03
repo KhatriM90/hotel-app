@@ -645,7 +645,7 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
         expect(invoiced.reduce((a, l) => a + gross(l), 0)).toBeCloseTo(1000, 1);
         expect(invoiced.every((l) => l.description.endsWith('(paid part)'))).toBe(true);
         // The bill belongs to a stay, so SAP gets its folio number on the invoice and the receipt.
-        expect(rows[0].payload.folioNumber).toMatch(/^SW-FO-d{6}$/);
+        expect(rows[0].payload.folioNumber).toMatch(/^SW-FO-\d{6}$/);
         expect(rows[1].payload.folioNumber).toBe(rows[0].payload.folioNumber);
         expect(rows[1].payload).toMatchObject({ transferSum: '1000.00' });
         for (const [i, l] of invoiced.entries()) {

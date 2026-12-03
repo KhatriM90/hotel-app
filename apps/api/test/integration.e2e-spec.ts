@@ -78,9 +78,11 @@ describe('SAP integration outbox and worker pull API (INT-07, SAP-11, OPS-02)', 
       expect(menu.body.categories.map((c: { code: string }) => c.code)).toEqual(['SAP-BEERS', 'SAP-WINES']);
       // Drinks get Cold/Warm and food Dry/Choma/Wet, both optional (K1, 3 Dec 2026).
       expect(menu.body.items.find((i: { code: string }) => i.code === 'K1-BR9001').modifierGroups).toEqual(['SERVE']);
-      expect(menu.body.modifierGroups).toEqual([
-        expect.objectContaining({ code: 'SERVE', minSelect: 0, maxSelect: 1, options: [expect.objectContaining({ name: 'Cold' }), expect.objectContaining({ name: 'Warm' })] }),
-      ]);
+      expect(menu.body.modifierGroups).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'SERVE', minSelect: 0, maxSelect: 1, options: [expect.objectContaining({ name: 'Cold' }), expect.objectContaining({ name: 'Warm' })] }),
+        ]),
+      );
       const { rows: prep } = await owner.query(
         `SELECT g.code FROM menu_item_modifier_groups ig JOIN modifier_groups g ON g.id = ig.group_id JOIN menu_items mi ON mi.id = ig.item_id WHERE mi.code = 'K1-RS9001'`,
       );
