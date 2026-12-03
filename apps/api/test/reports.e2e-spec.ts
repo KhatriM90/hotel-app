@@ -222,7 +222,7 @@ describe('reports', () => {
     it('lists focused reports by area, only those the user may download', async () => {
       const res = await get('k1.manager', '/properties/K1/reports/catalog').expect(200);
       const names = res.body.map((e: { name: string }) => e.name);
-      expect(names).toEqual(expect.arrayContaining(['room-sales', 'daily-flash', 'pos-products', 'pos-discounts', 'cash-shifts', 'money-received', 'guest-ledger', 'deposits-held']));
+      expect(names).toEqual(expect.arrayContaining(['room-sales', 'daily-flash', 'pos-products', 'pos-discounts', 'cash-shifts', 'cashier-departmental', 'money-received', 'guest-ledger', 'deposits-held']));
       expect(new Set(res.body.map((e: { area: string }) => e.area))).toEqual(new Set(['hotel', 'pos', 'money']));
       expect(res.body[0].build).toBeUndefined();
       await get('k1.waiter', '/properties/K1/reports/catalog').expect(403);

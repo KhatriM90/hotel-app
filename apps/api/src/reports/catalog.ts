@@ -1,6 +1,6 @@
 import { Permission } from '@hotel/shared';
 import { PosReportsService } from '../pos/reports.service';
-import { cashShiftsReport, flashReport, hotelReport, Meta, posSalesReport } from './builders';
+import { cashierDepartmentalReport, cashShiftsReport, flashReport, hotelReport, Meta, posSalesReport } from './builders';
 import { FlashReportService } from './flash.service';
 import { HotelReportsService } from './hotel-reports.service';
 import { LedgerReportsService } from './ledger.service';
@@ -195,6 +195,16 @@ export const CATALOG: CatalogEntry[] = [
       const rows = await c.pos.shifts(c.propertyId, { from: c.from, to: c.to, outletCode: c.outletCode });
       return cashShiftsReport(rows, c.from, c.to, c.meta, c.outletName);
     },
+  },
+  {
+    name: 'cashier-departmental',
+    title: 'Cashier departmental sales',
+    blurb: 'Each cashier\'s sales by department and group, with net, VAT, levy and gross, and the money they took by method.',
+    area: 'pos',
+    permission: 'pos.report',
+    dates: 'range',
+    outlet: true,
+    build: async (c) => cashierDepartmentalReport(await c.pos.cashierDepartmental(c.propertyId, { from: c.from, to: c.to, outletCode: c.outletCode }), c.meta, c.outletName),
   },
   {
     name: 'pos-pack',
