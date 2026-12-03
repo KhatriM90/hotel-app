@@ -222,9 +222,9 @@ KRA PIN `P000598390N`; SAP branches K1 Parklands = 1, Small World = 4, Kahama = 
 
 - **Warehouses** (migration `0027`): Spice 02, Heaven 03, Shed 04, Klub Koffee 05, Kitchen 06, Cocktail 08, Flavour (shisha) 12, Games 31, Soccer City 35, Guinness 40. Changed: Heaven 40 → 03, Guinness none → 40, Flavour none → 12.
 - **Preparation and serving choice:** food from SAP gets an optional Dry / Choma / Wet choice and drinks an optional Cold / Warm choice, printed on the kitchen and bar tickets. Packaging, Klub Koffee, cigarettes and shisha get none. Set per SAP item group (`sap_menu_groups.modifier_group_code`).
-- **No payment codes after the shift closes:** someone whose shift for the business day is closed cannot take or confirm an M-PESA, card or bank payment until they open a new shift (`shift_closed`). Staff who never run a shift (waiters) are not affected; cash still needs an open shift.
+- **Every payment needs an open shift, waiters included** (Manish, 3 Dec 2026): no payment of any kind is taken or confirmed without the taker's open shift (`no_open_shift`), so once a shift closes no M-PESA, card or bank code can be claimed on it (`shift_closed`). Waiters close their shift like cashiers before the outlet day closes.
 - **Bars can post to any location:** already the case, no change (Manish, 3 Dec 2026).
-- **Still to decide:** whether a room transfer waits for approval or gets a cancel afterwards.
+- **Room transfer needs approval, and a cancel needs approval too** (Manish, 3 Dec 2026): a supervisor already signs off every room charge. A cancel (`POST checks/:id/room-charge/cancel`, supervisor approval) reverses the charges on the guest's folio and opens the bill again to be paid another way. Only for a bill wholly charged to the room, guest in house, outlet day open; a bill is charged to a room once (a wrong room is a move).
 
 ## Front desk changes after the client demo (5 Nov 2026)
 

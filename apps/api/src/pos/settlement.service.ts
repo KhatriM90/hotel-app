@@ -88,11 +88,13 @@ export class PosSettlementService {
   }
 
   /**
-   * Staff who closed their shift for the day cannot go on claiming M-PESA,
-   * card or bank codes until they open a new one (K1, 3 Dec 2026). Waiters
-   * who never run a shift keep taking those payments as before.
+   * Every payment, cash or not, is taken on the taker's open shift, waiters
+   * included: once a shift closes, no M-PESA, card or bank code can be claimed
+   * on it (Manish Khatri for K1, 3 Dec 2026; cash since POS-13).
    */
-  private async refuseAfterShiftClosed(q: Queryable, propertyId: string, businessDate: string) {
+  private async needOpenShift(q: Queryable, propertyId: string, businessDate: string): Promise<string> {
+    const shiftId = await this.openShift(q, propertyId);
+    if (shiftId) return shiftId;
     const { rows: [closed] } = await q.query<{ number: string }>(
       `SELECT s.number FROM cashier_shifts s JOIN pos_outlet_days d ON d.id = s.outlet_day_id
         WHERE s.property_id = $1 AND s.user_id = $2 AND s.status <> 'open' AND d.business_date = $3
@@ -100,6 +102,7 @@ export class PosSettlementService {
       [propertyId, actorId(), businessDate],
     );
     if (closed) throw conflict(`Your shift ${closed.number} is closed; open a new shift before taking more payments`, 'shift_closed');
+    throw conflict('Open your shift before taking a payment (POS-13)', 'no_open_shift');
   }
 
   // -------------------------------------------------------------------------
@@ -115,11 +118,7 @@ export class PosSettlementService {
       if (remaining.compare(0) <= 0) {
         throw conflict(Money.of(t.pending).isZero() ? `Nothing is due on ${check.number}` : `The rest of ${check.number} is awaiting a pending payment`, 'nothing_due');
       }
-      const shiftId = await this.openShift(q, propertyId);
-      if (tenders.some((x) => x.tender === 'cash') && !shiftId) {
-        throw conflict('Open your cashier shift before taking cash (POS-13)', 'no_open_shift');
-      }
-      if (!shiftId) await this.refuseAfterShiftClosed(q, propertyId, check.businessDate);
+      const shiftId = await this.needOpenShift(q, propertyId, check.businessDate);
       let change = Money.zero();
       for (const [i, x] of tenders.entries()) {
         const amount = Money.of(x.amount);
@@ -162,7 +161,7 @@ export class PosSettlementService {
       const { rows: [p] } = await q.query<{ status: string }>('SELECT status FROM pos_payments WHERE id = $1 FOR UPDATE', [paymentId]);
       if (p.status !== 'pending') throw conflict(`Payment is already ${p.status}`, 'payment_final');
       if (outcome === 'confirmed') {
-        if (!(await this.openShift(q, propertyId))) await this.refuseAfterShiftClosed(q, propertyId, check.businessDate);
+        await this.needOpenShift(q, propertyId, check.businessDate);
         await q.query(`UPDATE pos_payments SET status = 'confirmed', confirmed_at = now(), confirmed_by = $2 WHERE id = $1`, [paymentId, actorId()]);
       } else {
         await q.query(`UPDATE pos_payments SET status = 'failed', failed_reason = $2 WHERE id = $1`, [paymentId, reason ?? 'Not received']);
@@ -356,6 +355,8 @@ export class PosSettlementService {
       const ack = input.acknowledgement;
       if (ack.method === 'guest_signature' && !ack.signature) throw new BadRequestException('Capture the guest’s signature, or verify the guest and choose staff verified (BIL-03)');
 
+      const { rowCount: cancelled } = await q.query('SELECT 1 FROM pos_room_charge_cancellations WHERE check_id = $1', [check.id]);
+      if (cancelled) throw conflict(`${check.number} was charged to a room and cancelled; take payment for it instead`, 'room_charge_cancelled');
       await this.checks.sendDrafts(q, check);
       const t = await this.totals(q, check.id);
       if (!Money.of(t.pending).isZero()) throw conflict('A payment on this check is still pending; confirm or fail it first', 'pending_payments');
@@ -428,10 +429,11 @@ export class PosSettlementService {
         `SELECT coalesce(m.to_stay_id, rc.stay_id) AS "stayId", rc.amount::text AS amount
            FROM pos_room_charges rc
            LEFT JOIN LATERAL (SELECT to_stay_id FROM pos_room_charge_moves WHERE check_id = rc.check_id ORDER BY moved_at DESC LIMIT 1) m ON true
-          WHERE rc.property_id = $1 AND rc.check_id = $2`,
+          WHERE rc.property_id = $1 AND rc.check_id = $2
+            AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = rc.id)`,
         [propertyId, checkId],
       );
-      if (!current) throw conflict('This bill was not charged to a room', 'no_room_charge');
+      if (!current) throw conflict('This bill is not charged to a room', 'no_room_charge');
       if (current.stayId === input.stayId) throw conflict('The bill is already charged to that room', 'same_stay');
       // Same lock order as everywhere else (property, then folios, then the check); two folios in id order.
       const [first, second] = [current.stayId, input.stayId].sort();
@@ -494,6 +496,71 @@ export class PosSettlementService {
       await this.audit.record({
         action: 'pos.room_charge_move', entityType: 'pos_check', entityId: check.id, propertyId, reason: input.reason,
         newValues: { from: from.number, to: to.number, amount: amount.toString(), reversed, posted, approvalId },
+      });
+      return this.checks.view(q, propertyId, check.id);
+    });
+  }
+
+  /**
+   * Cancels a room charge (K1, 3 Dec 2026): with a supervisor's approval the
+   * guest's folio gets a linked reversal of each charge from this bill, and the
+   * bill opens again to be paid another way. Only a bill wholly charged to the
+   * room (a paid part is already in SAP), with the guest still in house and the
+   * outlet's trading day still open. A bill is charged to a room once: after a
+   * cancel it is paid; a wrong room is fixed with a move instead.
+   */
+  async cancelRoomCharge(propertyId: string, checkId: string, input: { reason: string; approval?: ApprovalInputT }) {
+    return this.db.tx(async (q) => {
+      await businessDate(q, propertyId, true);
+      const { rows: [rc] } = await q.query<{ id: string; stayId: string }>(
+        `SELECT rc.id, coalesce(m.to_stay_id, rc.stay_id) AS "stayId"
+           FROM pos_room_charges rc
+           LEFT JOIN LATERAL (SELECT to_stay_id FROM pos_room_charge_moves WHERE check_id = rc.check_id ORDER BY moved_at DESC LIMIT 1) m ON true
+          WHERE rc.property_id = $1 AND rc.check_id = $2
+            AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = rc.id)`,
+        [propertyId, checkId],
+      );
+      if (!rc) throw conflict('This bill is not charged to a room', 'no_room_charge');
+      // Same lock order as the charge: folio, then the check.
+      const folio = await this.folios.lockPrimaryForStay(q, propertyId, rc.stayId);
+      const check = await this.checks.lock(q, propertyId, checkId, false);
+      if (check.status !== 'closed') throw conflict(`Check ${check.number} is ${check.status}`, 'check_not_closed');
+      if (folio.status !== 'open' || folio.stayStatus !== 'checked_in') {
+        throw conflict(`Stay ${folio.stayNumber} has checked out; correct it with a credit note from the front desk`, 'folio_closed');
+      }
+      const { rows: [paid] } = await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM pos_payments WHERE check_id = $1 AND status <> 'failed'`, [check.id]);
+      if (paid.n) throw conflict(`Part of ${check.number} was paid; only a bill wholly charged to the room can be cancelled`, 'check_has_payments');
+      const { rows: [day] } = await q.query<{ status: string }>('SELECT status FROM pos_outlet_days WHERE id = $1', [check.outletDayId]);
+      if (day?.status !== 'open') throw conflict(`The trading day of ${check.number} is closed; correct it with a credit note from the front desk`, 'day_closed');
+
+      const { rows: charges } = await q.query<{ id: string; amount: string }>(
+        `SELECT fc.id, fc.amount::text AS amount FROM folio_charges fc
+          WHERE fc.folio_id = $1 AND fc.pos_check_id = $2 AND fc.reversal_of IS NULL
+            AND NOT EXISTS (SELECT 1 FROM folio_charges r WHERE r.reversal_of = fc.id)
+          ORDER BY fc.posted_at, fc.id`,
+        [folio.id, check.id],
+      );
+      if (!charges.length) throw conflict(`No charges from ${check.number} are left on folio ${folio.number}`, 'no_room_charge');
+      const amount = Money.sum(charges.map((c) => Money.of(c.amount)));
+      const approvalId = await this.approvals.approve({
+        permission: 'approve.room_charge', propertyId, action: 'pos.room_charge_cancel', entityType: 'pos_check', entityId: check.id,
+        reason: input.reason, approval: input.approval, details: { check: check.number, stay: folio.stayNumber, amount: amount.toString() },
+      });
+      const reversed: string[] = [];
+      for (const c of charges) reversed.push((await this.folios.reverseIn(q, folio, c.id, `Room charge cancelled: ${input.reason}`, approvalId)).id);
+      await q.query(
+        `INSERT INTO pos_room_charge_cancellations (property_id, check_id, room_charge_id, stay_id, folio_id, amount, reason, approval_id, cancelled_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [propertyId, check.id, rc.id, folio.stayId, folio.id, amount.toString(), input.reason, approvalId, actorId()],
+      );
+      // The guard on closed bills lets exactly this one open again, inside this transaction.
+      await q.query("SELECT set_config('app.reopen_check', $1, true)", [check.id]);
+      await q.query(`UPDATE pos_checks SET status = 'open', settlement = NULL, closed_at = NULL, closed_by = NULL, finalised_at = NULL WHERE id = $1`, [check.id]);
+      await q.query("SELECT set_config('app.reopen_check', '', true)");
+      await event(q, propertyId, check.id, 'room_charge_cancelled', { stay: folio.stayNumber, folio: folio.number, amount: amount.toString(), reason: input.reason });
+      await this.audit.record({
+        action: 'pos.room_charge_cancel', entityType: 'pos_check', entityId: check.id, propertyId, reason: input.reason,
+        newValues: { folio: folio.number, amount: amount.toString(), reversed, approvalId },
       });
       return this.checks.view(q, propertyId, check.id);
     });

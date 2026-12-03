@@ -165,6 +165,12 @@ export async function posDemo(ctx: DemoContext, hotel: HotelForPos): Promise<voi
   const POS = `${ctx.base}/pos`;
   const M = plan.manager;
   const full = ctx.code === 'K1';
+  // Every payment is taken on an open shift (3 Dec 2026). The waiter's shift stays open all
+  // demo; the "Cash shift still open" scenario below sells on it. A re-run reuses it.
+  const waiterShift = full ? 'K1-COWGIRL' : plan.bar;
+  if (!(await waiter.get<{ id: string } | ''>(`${POS}/shifts/current`))) {
+    await waiter.post(`${POS}/shifts`, { outletCode: waiterShift, openingFloat: '3000.00' });
+  }
 
   // --- Open tables ---------------------------------------------------------
   await scenario(ctx, 'Open table: drinks at the bar, food being prepared', async () => {

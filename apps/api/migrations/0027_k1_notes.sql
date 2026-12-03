@@ -37,3 +37,65 @@ SELECT m.id, mg.id, 0
   JOIN modifier_groups mg ON mg.code = g.modifier_group_code
  WHERE m.sap_managed
 ON CONFLICT DO NOTHING;
+
+-- Cancelling a room charge (K1, 3 Dec 2026): a supervisor approves, the
+-- folio gets linked reversals and the bill opens again to be paid another way.
+-- Only a bill wholly charged to the room, on a trading day still open.
+CREATE TABLE pos_room_charge_cancellations (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  property_id    uuid NOT NULL,
+  check_id       uuid NOT NULL UNIQUE,
+  room_charge_id uuid NOT NULL UNIQUE REFERENCES pos_room_charges (id),
+  stay_id        uuid NOT NULL,
+  folio_id       uuid NOT NULL,
+  amount         money_amount NOT NULL CHECK (amount > 0),
+  reason         text NOT NULL CHECK (length(reason) BETWEEN 3 AND 500),
+  approval_id    uuid NOT NULL REFERENCES approvals (id),
+  cancelled_by   uuid REFERENCES users (id),
+  cancelled_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (id, property_id),
+  FOREIGN KEY (check_id, property_id) REFERENCES pos_checks (id, property_id),
+  FOREIGN KEY (stay_id, property_id) REFERENCES stays (id, property_id),
+  FOREIGN KEY (folio_id, property_id) REFERENCES folios (id, property_id)
+);
+CREATE TRIGGER pos_room_charge_cancellations_append_only BEFORE UPDATE OR DELETE ON pos_room_charge_cancellations
+  FOR EACH ROW EXECUTE FUNCTION app_forbid_mutation();
+ALTER TABLE pos_room_charge_cancellations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pos_room_charge_cancellations FORCE ROW LEVEL SECURITY;
+CREATE POLICY pos_room_charge_cancellations_scope ON pos_room_charge_cancellations
+  USING (app_property_visible(property_id)) WITH CHECK (app_property_visible(property_id));
+GRANT SELECT, INSERT ON pos_room_charge_cancellations TO hotel_app;
+
+-- A cancelled room charge no longer settles the bill.
+CREATE OR REPLACE VIEW pos_check_totals WITH (security_invoker = true) AS
+SELECT c.id AS check_id,
+       c.property_id,
+       coalesce(l.total, 0)::numeric(18, 2) AS total,
+       coalesce(l.tax, 0)::numeric(18, 2) AS tax,
+       coalesce(l.discounts, 0)::numeric(18, 2) AS discounts,
+       coalesce(p.confirmed, 0)::numeric(18, 2) AS paid,
+       coalesce(p.pending, 0)::numeric(18, 2) AS pending,
+       coalesce(r.amount, 0)::numeric(18, 2) AS room_charged,
+       coalesce(h.amount, 0)::numeric(18, 2) AS house_charged,
+       coalesce(rf.amount, 0)::numeric(18, 2) AS refunded,
+       (coalesce(l.total, 0) - coalesce(p.confirmed, 0) - coalesce(r.amount, 0) - coalesce(h.amount, 0))::numeric(18, 2) AS balance
+  FROM pos_checks c
+  LEFT JOIN (SELECT check_id, sum(amount) AS total, sum(tax_amount) AS tax, sum(rule_discount + discount_amount) AS discounts
+               FROM pos_check_lines WHERE status NOT IN ('cancelled', 'wasted') GROUP BY check_id) l ON l.check_id = c.id
+  LEFT JOIN (SELECT check_id, sum(amount) FILTER (WHERE status = 'confirmed') AS confirmed,
+                    sum(amount) FILTER (WHERE status = 'pending') AS pending
+               FROM pos_payments GROUP BY check_id) p ON p.check_id = c.id
+  LEFT JOIN pos_room_charges r ON r.check_id = c.id
+        AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = r.id)
+  LEFT JOIN house_account_charges h ON h.check_id = c.id
+  LEFT JOIN (SELECT check_id, sum(amount) AS amount FROM pos_refunds GROUP BY check_id) rf ON rf.check_id = c.id;
+
+-- The one way a closed bill opens again: the cancellation above, in the same
+-- transaction, names the bill in app.reopen_check. Every other closed bill
+-- stays frozen, and none is ever deleted.
+DROP TRIGGER pos_checks_finalised_guard ON pos_checks;
+CREATE TRIGGER pos_checks_finalised_guard BEFORE DELETE ON pos_checks
+  FOR EACH ROW EXECUTE FUNCTION app_guard_finalised();
+CREATE TRIGGER pos_checks_finalised_guard_update BEFORE UPDATE ON pos_checks
+  FOR EACH ROW WHEN (OLD.id::text IS DISTINCT FROM nullif(current_setting('app.reopen_check', true), ''))
+  EXECUTE FUNCTION app_guard_finalised();

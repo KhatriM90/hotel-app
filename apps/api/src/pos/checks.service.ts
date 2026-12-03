@@ -205,7 +205,7 @@ export class PosChecksService {
          FROM pos_room_charges rc
          LEFT JOIN LATERAL (SELECT to_stay_id, to_folio_id FROM pos_room_charge_moves WHERE check_id = rc.check_id ORDER BY moved_at DESC LIMIT 1) mv ON true
          JOIN folios f ON f.id = coalesce(mv.to_folio_id, rc.folio_id) JOIN stays s ON s.id = coalesce(mv.to_stay_id, rc.stay_id)
-        WHERE rc.check_id = $1`,
+        WHERE rc.check_id = $1 AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = rc.id)`,
       [checkId],
     );
     const { rows: house } = await q.query(
