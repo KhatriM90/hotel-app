@@ -216,6 +216,12 @@ export class PosSettlementService {
     const shares = whole ? lines.map((l) => l.amount) : spreadOverLines(t.paid, lines.map((l) => l.amount));
     const splits: TaxSplit[] = [];
     for (const [i, l] of lines.entries()) splits.push(await inclusiveTaxes(q, l.chargeCode, shares[i]));
+    // A bill linked to a stay carries that stay's folio number; a walk-in has none.
+    const { rows: [folio] } = await q.query<{ number: string }>(
+      'SELECT f.number FROM pos_checks c JOIN folios f ON f.stay_id = c.stay_id AND f.is_primary WHERE c.id = $1',
+      [check.id],
+    );
+    const folioNumber = folio?.number ?? null;
     const cardCode = outlet.sapCardCode ?? 'C-WALKIN'; // Small World and Kahama customers are still TBC
     await this.outbox.enqueue({
       propertyId: check.propertyId,
@@ -226,7 +232,7 @@ export class PosSettlementService {
         cardCode,
         docDate: check.businessDate,
         currency: 'KES',
-        folioNumber: null,
+        folioNumber,
         lines: lines.flatMap((l, i) => {
           if (Money.of(shares[i]).isZero()) return [];
           const unit = Money.of(l.amount).divide(l.quantity);
@@ -273,7 +279,7 @@ export class PosSettlementService {
           receiptNumber: check.number,
           cardCode,
           docDate: check.businessDate,
-          folioNumber: null,
+          folioNumber,
           // 'other' has no account mapping: the worker rejects it visibly rather than guessing.
           method: SAP_METHOD[p.tender],
           ...(p.tender === 'cash' ? { cashSum: p.amount } : { transferSum: p.amount, transferReference: p.refs?.slice(0, 27) }),
