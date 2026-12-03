@@ -101,6 +101,7 @@ const Acknowledgement = z.object({
 });
 const RoomCharge = z.object({ stayId: Uuid, acknowledgement: Acknowledgement, reason: Reason.optional(), approval: ApprovalInput });
 const MoveRoomCharge = z.object({ stayId: Uuid, acknowledgement: Acknowledgement, reason: Reason, approval: ApprovalInput });
+const CancelRoomCharge = z.object({ reason: Reason, approval: ApprovalInput });
 const HouseAccountCharge = z.object({ houseAccountCode: Code, reason: Reason, approval: ApprovalInput });
 const Refund = z.object({ paymentId: Uuid, amount: Amount, reason: Reason, reference: z.string().trim().max(60).nullish(), approval: ApprovalInput });
 const Reprint = z.object({ reason: Reason });
@@ -390,6 +391,15 @@ export class PosController {
   @Idempotent()
   moveRoomCharge(@CurrentProperty() p: CurrentPropertyT, @Param('checkId', ParseUUIDPipe) id: string, @Body(new ZodPipe(MoveRoomCharge)) b: Body<typeof MoveRoomCharge>) {
     return this.settlement.moveRoomCharge(p.id, id, b);
+  }
+
+  /** Cancels a room charge with a supervisor's approval; the bill opens again for payment (K1, 3 Dec 2026). */
+  @Post('checks/:checkId/room-charge/cancel')
+  @HttpCode(200)
+  @RequirePermission('pos.room_charge')
+  @Idempotent()
+  cancelRoomCharge(@CurrentProperty() p: CurrentPropertyT, @Param('checkId', ParseUUIDPipe) id: string, @Body(new ZodPipe(CancelRoomCharge)) b: Body<typeof CancelRoomCharge>) {
+    return this.settlement.cancelRoomCharge(p.id, id, b);
   }
 
   @Post('checks/:checkId/house-account')

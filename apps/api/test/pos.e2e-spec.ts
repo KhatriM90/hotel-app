@@ -522,12 +522,17 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
     it('a pending M-PESA payment holds the check open until confirmed (AT-15 style)', async () => {
       const c = await openCheck('k1.waiter', 'K1-COCKTAIL');
       await add('k1.waiter', c.id, [{ portionId: (await item('K1-COCKTAIL', 'SD-SODA')).portionId, quantity: '1' }]).expect(200);
+      // Every payment is taken on an open shift, waiters included (3 Dec 2026).
+      const noShift = await api('k1.waiter').post(`${POS}/checks/${c.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '150.00', reference: uniqueKey('QP') }] }).expect(409);
+      expect(noShift.body.error).toBe('no_open_shift');
+      const shift = await api('k1.waiter').post(`${POS}/shifts`, { outletCode: 'K1-COCKTAIL', openingFloat: '0.00' }).expect(201);
       const pending = await api('k1.waiter')
         .post(`${POS}/checks/${c.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '150.00', reference: uniqueKey('QP'), status: 'pending' }] })
         .expect(200);
       expect(pending.body.status).toBe('open');
       const done = await api('k1.waiter').post(`${POS}/payments/${pending.body.payments[0].id}/resolve`, { outcome: 'confirmed' }).expect(200);
       expect(done.body.status).toBe('closed');
+      await api('k1.waiter').post(`${POS}/shifts/${shift.body.id}/close`, { countedAmount: '0.00' }).expect(200);
     });
 
     it('waiters can never refund; a cashier refunds with a manager’s approval (POS-11, AT-14)', async () => {
@@ -565,6 +570,15 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       const reviewed = await api('k1.manager').post(`${POS}/shifts/${shiftId}/review`, { note: 'Short 50, cashier to repay' }).expect(200);
       expect(reviewed.body).toMatchObject({ reviewedBy: 'K1 manager', reviewNote: 'Short 50, cashier to repay' });
 
+      // Shift closed: no more payment codes on it, until a new shift opens (K1, 3 Dec 2026).
+      const late = await openCheck('k1.cashier', 'K1-COCKTAIL');
+      await add('k1.cashier', late.id, [{ portionId: (await item('K1-COCKTAIL', 'SD-WATER')).portionId, quantity: '1' }]).expect(200);
+      const refused = await api('k1.cashier').post(`${POS}/checks/${late.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '120.00', reference: uniqueKey('QLATE') }] }).expect(409);
+      expect(refused.body.error).toBe('shift_closed');
+      const next = await api('k1.cashier').post(`${POS}/shifts`, { outletCode: 'K1-COCKTAIL', openingFloat: '0.00' }).expect(201);
+      await api('k1.cashier').post(`${POS}/checks/${late.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '120.00', reference: uniqueKey('QLATE') }] }).expect(200);
+      await api('k1.cashier').post(`${POS}/shifts/${next.body.id}/close`, { countedAmount: '0.00' }).expect(200);
+
       const owner = await ownerClient();
       try {
         await expect(owner.query(`UPDATE cashier_shifts SET counted_amount = 4450 WHERE id = $1`, [shiftId])).rejects.toThrow(/finalised/);
@@ -595,7 +609,9 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       ], {}, 'SW').expect(200);
       expect(res.body.totals.total).toBe('2670.00'); // 1,250 + 1,100 + 320
 
+      const shift = await api('sw.waiter').post(`${SWPOS}/shifts`, { outletCode: 'SW-KITCHEN', openingFloat: '0.00' }).expect(201);
       await api('sw.waiter').post(`${SWPOS}/checks/${c.id}/payments`, { tenders: [{ tender: 'mpesa', amount: '1000.00', reference: uniqueKey('QAT07') }] }).expect(200);
+      await api('sw.waiter').post(`${SWPOS}/shifts/${shift.body.id}/close`, { countedAmount: '0.00' }).expect(200);
 
       const lookup = await api('sw.waiter').get(`${SWPOS}/in-house?q=Guest${guestSeq}`).expect(200);
       expect(lookup.body[0]).toMatchObject({ stayId: stay.id, eligible: true });
@@ -636,7 +652,7 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
         expect(invoiced.reduce((a, l) => a + gross(l), 0)).toBeCloseTo(1000, 1);
         expect(invoiced.every((l) => l.description.endsWith('(paid part)'))).toBe(true);
         // The bill belongs to a stay, so SAP gets its folio number on the invoice and the receipt.
-        expect(rows[0].payload.folioNumber).toMatch(/^SW-FO-d{6}$/);
+        expect(rows[0].payload.folioNumber).toMatch(/^SW-FO-\d{6}$/);
         expect(rows[1].payload.folioNumber).toBe(rows[0].payload.folioNumber);
         expect(rows[1].payload).toMatchObject({ transferSum: '1000.00' });
         for (const [i, l] of invoiced.entries()) {
@@ -705,6 +721,43 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       const plain = await openCheck('sw.waiter', 'SW-MAINBAR', {}, 'SW');
       expect((await api('sw.waiter').post(`${SWPOS}/checks/${plain.id}/room-charge/move`, { stayId: right.id, acknowledgement: ack, reason: 'Test', approval: SW_MANAGER }).expect(409)).body.error).toBe('no_room_charge');
       await api('sw.waiter').post(`${SWPOS}/checks/${plain.id}/void`, { reason: 'Test check', approval: SW_MANAGER }).expect(200);
+    });
+
+    it('a room charge is cancelled with a supervisor: the folio gets a reversal and the bill opens again to be paid (K1, 3 Dec 2026)', async () => {
+      const stay = await checkedInStay();
+      const c = await openCheck('sw.waiter', 'SW-MAINBAR', {}, 'SW');
+      await add('sw.waiter', c.id, [{ portionId: (await item('SW-MAINBAR', 'BR-TUSKER', 'STD', 'SW')).portionId, quantity: '2' }], {}, 'SW').expect(200);
+      const before = (await api('sw.reception').get(`${SW}/folios/${stay.folioId}`).expect(200)).body.balance.balance;
+      const charged = await api('sw.waiter').post(`${SWPOS}/checks/${c.id}/room-charge`, { stayId: stay.id, acknowledgement: ack, approval: SW_MANAGER }).expect(200);
+      const amount = charged.body.roomCharge.amount as string;
+
+      const cancel = (body: Record<string, unknown>) => api('sw.waiter').post(`${SWPOS}/checks/${c.id}/room-charge/cancel`, body);
+      await cancel({}).expect(400); // a reason is required
+      expect((await cancel({ reason: 'Guest pays cash' }).expect(403)).body.error).toBe('approval_required');
+      const reopened = await cancel({ reason: 'Guest pays cash', approval: SW_MANAGER }).expect(200);
+      expect(reopened.body).toMatchObject({ status: 'open', roomCharge: null });
+      expect(reopened.body.totals).toMatchObject({ roomCharged: '0.00', balance: amount });
+      const after = (await api('sw.reception').get(`${SW}/folios/${stay.folioId}`).expect(200)).body;
+      expect(Number(after.balance.balance)).toBeCloseTo(Number(before), 2);
+      const rows = after.charges.filter((ch: { posCheckId: string | null }) => ch.posCheckId === c.id);
+      expect(rows.map((ch: { amount: string }) => Number(ch.amount)).sort()).toEqual([-Number(amount), Number(amount)]);
+
+      // Cancelled once: it is not charged to a room again or cancelled twice, it is paid.
+      expect((await cancel({ reason: 'Again', approval: SW_MANAGER }).expect(409)).body.error).toBe('no_room_charge');
+      expect((await api('sw.waiter').post(`${SWPOS}/checks/${c.id}/room-charge`, { stayId: stay.id, acknowledgement: ack, approval: SW_MANAGER }).expect(409)).body.error).toBe('room_charge_cancelled');
+      const shift = await api('sw.waiter').post(`${SWPOS}/shifts`, { outletCode: 'SW-MAINBAR', openingFloat: '0.00' }).expect(201);
+      const paid = await api('sw.waiter').post(`${SWPOS}/checks/${c.id}/payments`, { tenders: [{ tender: 'mpesa', amount, reference: uniqueKey('QCX') }] }).expect(200);
+      expect(paid.body.status).toBe('closed');
+      await api('sw.waiter').post(`${SWPOS}/shifts/${shift.body.id}/close`, { countedAmount: '0.00' }).expect(200);
+      expect((await cancel({ reason: 'Paid now', approval: SW_MANAGER }).expect(409)).body.error).toBe('no_room_charge');
+
+      // Every other closed bill stays frozen.
+      const owner = await ownerClient();
+      try {
+        await expect(owner.query(`UPDATE pos_checks SET notes = 'x' WHERE id = $1`, [c.id])).rejects.toThrow(/finalised/);
+      } finally {
+        await owner.end();
+      }
     });
 
     it('a room charge racing checkout lands on the settled bill or is refused (AT-09)', async () => {
@@ -882,7 +935,9 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
       const prop = await api('sw.manager').post(`${SW}/front-desk/close-day`, { businessDate: today }).expect(409);
       expect(prop.body.error).toBe('outlet_days_open');
 
+      const bar = await api('sw.waiter').post(`${SW}/pos/shifts`, { outletCode: 'SW-MAINBAR', openingFloat: '0.00' }).expect(201);
       await api('sw.waiter').post(`${SW}/pos/checks/${c.id}/payments`, { tenders: [{ tender: 'card', amount: '700.00', reference: uniqueKey('AUTH') }] }, uniqueKey(), ).expect(200);
+      await api('sw.waiter').post(`${SW}/pos/shifts/${bar.body.id}/close`, { countedAmount: '0.00' }).expect(200);
       const z = await api('sw.manager').post(`${SW}/pos/outlets/SW-MAINBAR/close-day`, { businessDate: today }).expect(200);
       expect(z.body.totals).toMatchObject({ reconciliation: { difference: '0.00' } });
       expect(z.body.totals.settlements.payments).toEqual(expect.arrayContaining([{ tender: 'card', amount: '700.00', count: 1 }]));

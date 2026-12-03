@@ -108,7 +108,9 @@ describe('Kahama POS fixes: bill reprint control and shared tablets', () => {
 
       // Paid: the receipt prints once; a copy needs approval.
       const total = (await api('km.waiter').get(`${POS}/checks/${check.id}`).expect(200)).body.totals.total;
+      const shift = await api('km.waiter').post(`${POS}/shifts`, { outletCode: outlet, openingFloat: '0.00' }).expect(201);
       await api('km.waiter').post(`${POS}/checks/${check.id}/payments`, { tenders: [{ tender: 'card', amount: total, reference: uniqueKey('AUTH') }] }).expect(200);
+      await api('km.waiter').post(`${POS}/shifts/${shift.body.id}/close`, { countedAmount: '0.00' }).expect(200);
       const receipt = await api('km.waiter').post(`${POS}/checks/${check.id}/print`).expect(200);
       expect(receipt.body).toMatchObject({ kind: 'receipt', printNo: 1 });
       expect(receipt.body.html).toContain('RECEIPT');

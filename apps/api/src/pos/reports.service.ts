@@ -139,7 +139,8 @@ export class PosReportsService {
     );
     const { rows: [room] } = await q.query<{ amount: string; count: number }>(
       `SELECT coalesce(sum(rc.amount), 0)::numeric(18,2)::text AS amount, count(rc.id)::int AS count
-         FROM pos_checks c JOIN pos_room_charges rc ON rc.check_id = c.id WHERE ${f.where}`,
+         FROM pos_checks c JOIN pos_room_charges rc ON rc.check_id = c.id
+        WHERE ${f.where} AND NOT EXISTS (SELECT 1 FROM pos_room_charge_cancellations x WHERE x.room_charge_id = rc.id)`,
       p,
     );
     const { rows: house } = await q.query<{ code: string; name: string; kind: string; costCentre: string | null; amount: string; checks: number }>(

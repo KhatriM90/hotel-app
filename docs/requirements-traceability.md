@@ -213,10 +213,18 @@ KRA PIN `P000598390N`; SAP branches K1 Parklands = 1, Small World = 4, Kahama = 
 
 ## Still open
 
-- **Outlets with no warehouse of their own:** K1 Flavour Bar, K1 Guinness Bar, K1 Laundry, K1 Other Sales, K1 Rental; SW Complimentary, SW Massage; KM Laundry, KM Swimming Pool. Service outlets may need none, but the two K1 bars sell stock; Manish is confirming their warehouse with the customer.
-- **PSH warehouses with no K1 outlet:** Pitcher & Butch Bar (3), Shisha Bar (12) and Staff Kitchen (7). Manish is confirming with the customer.
+- **Outlets with no warehouse of their own:** K1 Laundry, K1 Other Sales, K1 Rental; SW Complimentary, SW Massage; KM Laundry, KM Swimming Pool. Service outlets may need none. (K1 Guinness and Flavour got theirs on 3 Dec 2026, below.)
+- **Warehouse 01 is the main store, not a bar** (Manish, 3 Dec 2026): it gets no outlet and stays off the bar list. Staff Kitchen (7) still has no outlet.
 - The legal entity name.
 - Pitcher & Butch is set up as a restaurant that sells alcohol, and SWCC Complimentary as a non-revenue outlet. Both are guesses to confirm.
+
+## K1 notes (Manish Khatri, 3 Dec 2026)
+
+- **Warehouses** (migration `0027`): Spice 02, Heaven 03, Shed 04, Klub Koffee 05, Kitchen 06, Cocktail 08, Flavour (shisha) 12, Games 31, Soccer City 35, Guinness 40. Changed: Heaven 40 → 03, Guinness none → 40, Flavour none → 12.
+- **Preparation and serving choice:** food from SAP gets an optional Dry / Choma / Wet choice and drinks an optional Cold / Warm choice, printed on the kitchen and bar tickets. Packaging, Klub Koffee, cigarettes and shisha get none. Set per SAP item group (`sap_menu_groups.modifier_group_code`).
+- **Every payment needs an open shift, waiters included** (Manish, 3 Dec 2026): no payment of any kind is taken or confirmed without the taker's open shift (`no_open_shift`), so once a shift closes no M-PESA, card or bank code can be claimed on it (`shift_closed`). Waiters close their shift like cashiers before the outlet day closes.
+- **Bars can post to any location:** already the case, no change (Manish, 3 Dec 2026).
+- **Room transfer needs approval, and a cancel needs approval too** (Manish, 3 Dec 2026): a supervisor already signs off every room charge. A cancel (`POST checks/:id/room-charge/cancel`, supervisor approval) reverses the charges on the guest's folio and opens the bill again to be paid another way. Only for a bill wholly charged to the room, guest in house, outlet day open; a bill is charged to a room once (a wrong room is a move).
 
 ## Front desk changes after the client demo (5 Nov 2026)
 

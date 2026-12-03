@@ -587,7 +587,7 @@ export class WaiterApp {
               </details>
               ${offline ? '<p class="note">Offline: keep taking orders. Payments and room charges wait for the connection.</p>' : '<p class="note">Tap sent items to pick them for split, discount or cancel.</p>'}
             </div>`
-            : `<div class="actions"><button class="a-bill" data-act="bill">⎙ Print receipt</button>${c.status === 'closed' && c.roomCharge ? `<button class="a-plain" data-act="moveroom">Wrong room? Move charge</button>` : ''}<button class="a-pay" data-act="back">Done</button></div>`}
+            : `<div class="actions"><button class="a-bill" data-act="bill">⎙ Print receipt</button>${c.status === 'closed' && c.roomCharge ? `<button class="a-plain" data-act="moveroom">Wrong room? Move charge</button><button class="a-plain" data-act="cancelroom">Cancel room charge</button>` : ''}<button class="a-pay" data-act="back">Done</button></div>`}
         </section>
       </div>`,
     );
@@ -657,6 +657,7 @@ export class WaiterApp {
     act('house', () => this.houseAccount());
     act('void', () => this.voidCheck());
     act('moveroom', () => this.moveRoomCharge());
+    act('cancelroom', () => this.cancelRoomCharge());
     act('customer', () => this.askCustomer(false));
   }
 
@@ -1133,6 +1134,25 @@ export class WaiterApp {
     if (out) {
       this.check = out;
       toast(`Moved to room ${stay.roomNumber}`, 'ok');
+      this.renderCheck();
+    }
+  }
+
+  /** Takes a room charge off the guest's bill, with a supervisor; the bill opens again to be paid (K1, 3 Dec 2026). */
+  private async cancelRoomCharge() {
+    const c = this.check!;
+    const res = await modal(
+      'Cancel room charge',
+      `<p>${kes(c.roomCharge?.amount)} comes off room ${esc(c.roomNumber ?? '')}'s bill and ${esc(c.number)} opens again to be paid another way.</p>
+       <label>Reason<input name="reason" required minlength="3" maxlength="500" placeholder="e.g. guest is paying cash"></label>
+       <p class="muted">A supervisor approves the cancel.</p>`,
+      { submit: 'Cancel charge' },
+    );
+    if (!res) return;
+    const out = await withSignOff((extra) => api.post<Check>(`${this.pos}/checks/${c.id}/room-charge/cancel`, { reason: res.reason, ...extra }));
+    if (out) {
+      this.check = out;
+      toast('Room charge cancelled; the bill is open again', 'ok');
       this.renderCheck();
     }
   }
