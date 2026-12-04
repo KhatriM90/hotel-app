@@ -106,6 +106,7 @@ services:
       MPESA_PARTY_B: ${MPESA_PARTY_B:-}
       MPESA_CALLBACK_BASE_URL: ${MPESA_CALLBACK_BASE_URL:-}
       MPESA_CALLBACK_TOKEN: ${MPESA_CALLBACK_TOKEN:-}
+      MPESA_STORES: ${MPESA_STORES:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

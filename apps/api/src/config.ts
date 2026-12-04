@@ -47,11 +47,29 @@ const schema = z.object({
   MPESA_CONSUMER_KEY: z.preprocess(blank, z.string().min(8).optional()),
   MPESA_CONSUMER_SECRET: z.preprocess(blank, z.string().min(8).optional()),
   MPESA_PASSKEY: z.preprocess(blank, z.string().min(8).optional()),
-  MPESA_SHORTCODE: z.preprocess(blank, z.string().regex(/^\d{5,7}$/).default('174379')),
+  /** Default shortcode when a property has no till set up; 174379 on the sandbox. */
+  MPESA_SHORTCODE: z.preprocess(blank, z.string().regex(/^\d{5,8}$/).optional()),
   /** CustomerPayBillOnline (paybill) or CustomerBuyGoodsOnline (till). */
   MPESA_TRANSACTION_TYPE: z.preprocess(blank, z.enum(['CustomerPayBillOnline', 'CustomerBuyGoodsOnline']).default('CustomerPayBillOnline')),
   /** Receiving party: the till number for Buy Goods; defaults to the shortcode. */
   MPESA_PARTY_B: z.preprocess(blank, z.string().regex(/^\d{5,8}$/).optional()),
+  /**
+   * Daraja keys per store/business shortcode, for properties with their own
+   * tills (JSON): {"<shortcode>": {"consumerKey": "…", "consumerSecret": "…", "passkey": "…"}}.
+   * A shortcode not listed uses MPESA_CONSUMER_KEY/SECRET/PASSKEY.
+   */
+  MPESA_STORES: z.preprocess(
+    (v) => {
+      if (v === '' || v == null) return {};
+      if (typeof v !== 'string') return v;
+      try {
+        return JSON.parse(v);
+      } catch {
+        return v; // reported as invalid below
+      }
+    },
+    z.record(z.string().regex(/^\d{5,8}$/), z.object({ consumerKey: z.string().min(8), consumerSecret: z.string().min(8), passkey: z.string().min(8) }).strict()),
+  ).default({}),
   /** Public HTTPS address of this stack, e.g. https://yeastay-test.duckdns.org (callbacks land on it). */
   MPESA_CALLBACK_BASE_URL: z.preprocess(blank, z.string().url().optional()),
   /** Secret part of the callback path; Daraja does not sign callbacks. */

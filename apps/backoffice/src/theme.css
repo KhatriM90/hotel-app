@@ -306,3 +306,6 @@ table.ys-cal { border-collapse: collapse; font-size: 13px; min-width: 100%; }
 .ys-keycards h3 { margin: 0; }
 .ys-keycards select { width: auto; }
 .ys-token pre { background: var(--ys-night); color: #fff; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+
+/* M-PESA page tabs */
+.ys-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
