@@ -8,6 +8,7 @@ import { DashboardPage } from './frontdesk/Dashboard';
 import { FolioPage } from './frontdesk/Folio';
 import { GuestPage, GuestsPage } from './frontdesk/Guests';
 import { DoorLocksPage } from './frontdesk/KeyCards';
+import { MpesaPromptsPage } from './frontdesk/Mpesa';
 import { RequestsPage } from './frontdesk/Requests';
 import { NewReservationPage, ReservationDetailPage, ReservationsPage } from './frontdesk/Reservations';
 import { RoomDashboardPage } from './frontdesk/RoomDashboard';
@@ -30,7 +31,7 @@ function BusinessDateBadge({ property }: { property: Property }) {
 
 type Page =
   | 'desk' | 'room-dashboard' | 'calendar' | 'reservations' | 'new-reservation' | 'reservation' | 'folio'
-  | 'guests' | 'guest' | 'agents' | 'requests' | 'rooms' | 'rates' | 'door-locks'
+  | 'guests' | 'guest' | 'agents' | 'requests' | 'rooms' | 'rates' | 'door-locks' | 'mpesa'
   | 'pos-days' | 'pos-sales' | 'pos-shifts' | 'pos-reprints' | 'pos-menu' | 'pos-tablets' | 'pos-printers' | 'pos-settings'
   | 'reports' | 'report-flash' | 'report-hotel'
   | 'overview' | 'outlets' | 'integration';
@@ -47,6 +48,7 @@ const NAV: Array<[Page, string, (Permission | Permission[])?]> = [
   ['rooms', 'Rooms', 'room.read'],
   ['rates', 'Rates and policy', 'rate.read'],
   ['door-locks', 'Door locks', ['keycard.issue', 'doorlock.configure']],
+  ['mpesa', 'M-PESA prompts', 'payment.confirm'],
   ['reports', 'Reports', 'report.read'],
   ['report-flash', 'Daily flash', 'report.read'],
   ['report-hotel', 'Room sales', 'report.read'],
@@ -303,6 +305,7 @@ export function App() {
               {page === 'rooms' && <RoomsPage key={current} />}
               {page === 'rates' && <RatesPage key={current} />}
               {page === 'door-locks' && <DoorLocksPage key={current} />}
+              {page === 'mpesa' && <MpesaPromptsPage key={current} />}
               {page === 'reports' && <ReportsPage key={current} />}
               {page === 'report-flash' && <FlashReportPage key={current} />}
               {page === 'report-hotel' && <HotelReportPage key={current} />}

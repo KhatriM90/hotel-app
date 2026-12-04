@@ -277,3 +277,10 @@ label.check { display: flex; gap: 10px; align-items: center; }
 .ticket .pstat.ok { background: #e3f4ea; color: #1d6b3d; }
 .ticket .pstat.wait { background: #fff2d9; color: #8a5a00; }
 .ticket .pstat.bad { background: #fde3df; color: #a3271a; }
+
+/* M-PESA prompts (INT-01) */
+.totals .mpesa-wait { color: var(--ys-amber); font-size: 14px; }
+.modal fieldset.choice { border: 0; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.modal fieldset.choice legend { font-weight: 600; margin-bottom: 4px; }
+.modal fieldset.choice label { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+.big-number.ok { color: #1f8a4c; }

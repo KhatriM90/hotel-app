@@ -36,6 +36,7 @@ Status key: **Done** = satisfied for what exists today · **Partial** = foundati
 | BIL-07 | Partial | Database guards in place; linked charge reversals done (see below). Refunds and credit notes not yet. |
 | BIL-09 | Done (this module) | See below. |
 | INT-04 | Partial | Kitchen/bar tickets, bills and receipts print on Epson printers (network port 9100 or USB through Windows) via the YeaStay POS bridge on a PC at each property (`apps/pos-bridge`). ESC/POS rendered by YeaStay; printer status checked before each job; 3 tries, then the backup printer and an alert on the waiter and station screens; job status per ticket; Printers page for set-up and pairing. Printing needs the property's internet connection; TIMS devices not yet. See [printing.md](printing.md). |
+| INT-01 | Partial | M-PESA Express (Daraja STK push) for POS bills and guest folios/deposits: prompt to the guest's phone, callback stored then confirmed with an STK status query, recorded once as a confirmed M-PESA payment (receipt number as reference) so SAP posting and receipts work as for typed codes; background check of late callbacks; "needs checking" and "paid, not applied" list for managers. Sandbox-tested against a fake Daraja; live sandbox test pending keys. Not yet: C2B paybill/till confirmations, per-property shortcodes, refunds through Daraja. See [mpesa-daraja.md](mpesa-daraja.md). |
 | INT-09 | Partial | TEMIC20 (V20 RF) guest key cards via a bridge on each reception's encoder PC (`apps/door-lock-bridge`, HUNERF.dll): new card and copies at check-in, card for the new room after a move, expiry at check-out time plus grace, read card. Tested against a mock encoder; first real-lock test waits for the supplier's SystemCode/HotelCode. Erase at checkout waits for the supplier to document `CheckoutCard`/`ClearCard`. See [door-locks.md](door-locks.md). |
 | INT-07 | Partial | Cloud outbox + HQ pull worker (outbound only) + Service Layer client + mock. |
 | SAP-04 | Partial | A/R invoice mapping with branch, dimensions, UDFs; tax codes and item codes TBC from mapping workbook. |
@@ -121,7 +122,7 @@ Migrations `0014`–`0015`; API in `apps/api/src/pos`; waiter, bar and kitchen t
 | POS-07 | Done | Food routes to the kitchen, drinks to the outlet's bar, per outlet. Tickets show table/room/tab, server, time, modifiers and notes. Reprints are numbered and say REPRINT; cancellations print a CANCEL ticket. Tickets print automatically on the station's printer through the print bridge (INT-04), or from the browser where a station has no printer. |
 | POS-08 | Done | Split by item or part quantity to a new check, merge open checks, move tables, split settlement across tenders, room charge and house account. Totals are unchanged to the cent. Split, merge and handing a check to another waiter need a reason and a supervisor (`approve.check_change`). |
 | POS-09 | Done | Lookup in-house guests by room or name with eligibility and available credit; posts itemised folio charges; shows the folio and reference, or the reason it was refused. Every room charge needs a supervisor (`approve.room_charge`); a charge posted to the wrong room is moved by reversing it on that folio and posting it on the right one (`pos_room_charge_moves`, BIL-07). |
-| POS-10 | Done | Cash (with change), M-PESA, card, bank transfer and other; mixed tenders; pending payments confirmed or failed; printable bill and receipt; balance due kept. M-PESA is a typed reference until the Daraja integration (INT-01). Email receipts are not built. |
+| POS-10 | Done | Cash (with change), M-PESA, card, bank transfer and other; mixed tenders; pending payments confirmed or failed; printable bill and receipt; balance due kept. M-PESA is either a typed reference or an STK prompt to the guest's phone (INT-01). Email receipts are not built. |
 | POS-11 | Done | Pre-production cancellation (no approval), post-preparation waste, check void and refund are separate actions with reasons; sent items, voids and refunds need a manager; waiters can never refund. |
 | POS-12 | Done | Per-outlet availability and optional daily portion counts; the outlet policy warns or blocks; disabled items cannot be sold, offline included. |
 | POS-13 | Done | Cash shift with opening float, cash drops, paid in, paid out (manager), handover; blind count; expected vs counted; variance reviewed and signed by a manager. Cash payments need an open shift. |
@@ -159,7 +160,7 @@ Migrations `0014`–`0015`; API in `apps/api/src/pos`; waiter, bar and kitchen t
 ### Gaps carried forward from this PR
 
 - eTIMS fiscal receipts (INT-02); receipts say "eTIMS receipt not yet issued".
-- M-PESA STK push and C2B confirmation (INT-01); card terminals (INT-03).
+- M-PESA C2B paybill/till confirmation and unmatched-payment list (rest of INT-01); card terminals (INT-03).
 - Printing while the property's internet is down (INT-04 prints through the cloud).
 - SAP credit memo for POS refunds; SAP till and M-PESA clearing accounts per property (SAP-16); the walk-in customer code.
 - Stock deduction and recipes in SAP (SAP-18).
@@ -185,7 +186,7 @@ Loyalty reports (LOY19, LOY21, LOY22, CLUB07) are on the loyalty PR, not merged 
 
 ## Not yet satisfied (everything else)
 
-HK-02 onwards, MT-*, POS-14, 15, 16, 20, BIL-05, 08, 13–15, INV-*, RPT-01, RPT-05, SEC-05, SEC-07, SEC-08, OPS-01, OPS-06, INT-01, INT-03–06, INT-08, INT-10, SAP-01, SAP-03, SAP-06–10, SAP-12, SAP-16–19, AT-06, AT-11, AT-12, AT-15 and SAP-AT01–03, 07–11, 13 are **not started**. SEC-03 admin MFA is still outstanding.
+HK-02 onwards, MT-*, POS-14, 15, 16, 20, BIL-05, 08, 13–15, INV-*, RPT-01, RPT-05, SEC-05, SEC-07, SEC-08, OPS-01, OPS-06, INT-03–06, INT-08, INT-10, SAP-01, SAP-03, SAP-06–10, SAP-12, SAP-16–19, AT-06, AT-11, AT-12, AT-15 and SAP-AT01–03, 07–11, 13 are **not started**. SEC-03 admin MFA is still outstanding.
 
 ## Client data received (26 Oct 2026)
 

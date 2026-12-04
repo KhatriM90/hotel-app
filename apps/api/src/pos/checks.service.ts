@@ -217,7 +217,13 @@ export class PosChecksService {
          FROM pos_refunds r LEFT JOIN users u ON u.id = r.created_by WHERE r.check_id = $1 ORDER BY r.created_at`,
       [checkId],
     );
-    return { ...rows[0], lines, payments, roomCharge: roomCharge[0] ?? null, houseAccount: house[0] ?? null, refunds };
+    // M-PESA prompts still open on this bill (INT-01): waiting for the guest, or for a person to check.
+    const { rows: mpesaPrompts } = await q.query(
+      `SELECT id, status, amount::text AS amount, left(phone, 4) || '****' || right(phone, 4) AS phone, result_desc AS "resultDesc", requested_at AS "requestedAt"
+         FROM mpesa_stk_requests WHERE check_id = $1 AND status IN ('sending', 'awaiting', 'needs_review') ORDER BY requested_at`,
+      [checkId],
+    );
+    return { ...rows[0], lines, payments, roomCharge: roomCharge[0] ?? null, houseAccount: house[0] ?? null, refunds, mpesaPrompts };
   }
 
   async events(propertyId: string, checkId: string) {
