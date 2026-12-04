@@ -304,6 +304,7 @@ export class WaiterApp {
   async showFloor(view: 'tables' | 'orders' = 'tables', quiet = false): Promise<void> {
     this.floorView = view;
     this.check = null;
+    if (this.promptWatch) clearTimeout(this.promptWatch);
     this.basket = [];
     this.search = '';
     try {
@@ -509,6 +510,7 @@ export class WaiterApp {
   // ---------------------------------------------------------------------------
   private renderCheck(): void {
     const c = this.check!;
+    this.watchPrompts(c);
     const m = this.menu!;
     const queued = this.queue.pendingFor(c.id);
     const basketTotal = addMoney(...this.basket.map((b) => (Number(addMoney(b.row.price, b.modifierDelta)) * b.quantity).toFixed(2)), '0');
@@ -927,6 +929,31 @@ export class WaiterApp {
       }
     }
     return this.stkEnabled;
+  }
+
+  private promptWatch: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * While an M-PESA prompt waits on the open bill, reload the bill every few
+   * seconds so it shows the payment without the waiter tapping anything.
+   */
+  private watchPrompts(c: Check) {
+    if (this.promptWatch) clearTimeout(this.promptWatch);
+    this.promptWatch = undefined;
+    if (!(c.mpesaPrompts ?? []).some((p) => p.status === 'awaiting' || p.status === 'sending')) return;
+    this.promptWatch = setTimeout(async () => {
+      if (this.check?.id !== c.id || document.querySelector('.modal-wrap')) return this.watchPrompts(c);
+      try {
+        const fresh = await api.get<Check>(`${this.pos}/checks/${c.id}`);
+        if (this.check?.id !== c.id) return;
+        const paid = fresh.payments.length > c.payments.length;
+        this.check = fresh;
+        if (paid) toast(fresh.status === 'closed' ? 'M-PESA received. Bill closed' : `M-PESA received. ${kes(fresh.totals.balance)} still due`, 'ok');
+        this.renderCheck();
+      } catch {
+        this.watchPrompts(c); // offline for a moment: try again
+      }
+    }, 4_000);
   }
 
   private async sendPrompt(phone: string, amount: string) {

@@ -7,7 +7,7 @@ PIN; the payment appears on the bill or folio by itself.
 
 | Screen | How |
 | --- | --- |
-| Waiter / cashier tablet (`/pwa/`) | Pay → tender **M-PESA** → "Send a prompt to the guest's phone" → phone number. A window follows the prompt; the bill shows "M-PESA prompt to 2547****4149 · Check" until Safaricom answers. "Guest already paid: type the M-PESA code" is the old manual way and still works. |
+| Waiter / cashier tablet (`/pwa/`) | Pay → tender **M-PESA** → "Send a prompt to the guest's phone" → phone number. A window follows the prompt; the bill shows "M-PESA prompt to 2547****4149 · Check" and refreshes itself every few seconds until Safaricom answers. "Guest already paid: type the M-PESA code" is the old manual way and still works. |
 | Reception folio (back office) | **M-PESA prompt** button next to Take payment (deposits before arrival too). |
 | Back office → **M-PESA prompts** | Every prompt. Managers settle "Needs checking" ones against the M-PESA statement. |
 
@@ -15,8 +15,9 @@ PIN; the payment appears on the bill or folio by itself.
 
 1. The bill/folio is checked and a prompt row saved (`mpesa_stk_requests`, migration 0028). One live prompt per bill; the client's `Idempotency-Key` is unique, so a retried tap never prompts twice. Whole shillings only, never more than is due; the amount is held back from other tenders while the prompt waits.
 2. Safaricom is asked to prompt the phone (`/mpesa/stkpush/v1/processrequest`). A refusal (bad number, wrong keys) fails the prompt at once.
-3. Safaricom calls `https://<site>/api/integrations/mpesa/stk-callback/<MPESA_CALLBACK_TOKEN>`. The callback is stored, but **not trusted**: the API asks Safaricom (`/mpesa/stkpushquery/v1/query`) how the prompt ended.
-4. Verified success, with the receipt number from the callback and the amount asked for → **one** confirmed M-PESA payment whose reference is the receipt number. POS bills close and go to SAP (invoice + MPESA incoming payment) exactly like a typed M-PESA code; folios get a receipt. Resent callbacks are ignored; the unique reference indexes stop the same code being used twice.
+3. Safaricom calls `https://<site>/api/integrations/mpesa/stk-callback/<MPESA_CALLBACK_TOKEN>`. The callback is stored.
+4. A **success** callback that carries a receipt number and **exactly the amount asked for** is recorded at once as **one** confirmed M-PESA payment whose reference is the receipt number. POS bills close and go to SAP (invoice + MPESA incoming payment) exactly like a typed M-PESA code; folios get a receipt. The STK status query (`/mpesa/stkpushquery/v1/query`) then double-checks it in the background (about 5 s, 20 s, 1 min, 3 min); a final "not paid" from the query is logged and written to the audit trail (`mpesa.verify_mismatch`) for accounts to check. Anything else (a failure code, a different amount, no receipt) is settled by the status query, not by the callback. Resent callbacks are ignored; the unique reference indexes stop the same code being used twice.
+   Why: on the first sandbox test (4 Dec 2026) the callback arrived 2 s after the PIN but the status query took about a minute to agree.
 5. Cancelled (1032), timed out (1037), wrong PIN (2001), no funds (1) → "Not paid", nothing recorded; the bill is free for another try.
 6. A sweep every 15 s queries prompts whose callback is late. Paid but no receipt after 2 minutes, wrong amount, a receipt already used, or no answer after 5 minutes → **Needs checking**. Money for a bill that was voided or settled meanwhile → **Paid, not applied** (refund or record by hand).
 
@@ -47,7 +48,7 @@ The sandbox sometimes answers status queries slowly or with "being processed"; t
 
 ## Automated tests
 
-`apps/api/test/mpesa.e2e-spec.ts` runs the whole flow against a fake Daraja server (success, repeated callback, cancel, callback not trusted until the query agrees, refused prompt, whole shillings and overpayment, split with cash, voided bill → unapplied, wrong amount → review, missing callback → review, duplicate code, property isolation, folio deposit). `apps/api/src/payments/daraja.spec.ts` covers the helpers.
+`apps/api/test/mpesa.e2e-spec.ts` runs the whole flow against a fake Daraja server (success, repeated callback, cancel, matching callback recorded before the query agrees, wrong-amount callback left to the query, refused prompt, whole shillings and overpayment, split with cash, voided bill → unapplied, wrong amount → review, missing callback → review, duplicate code, property isolation, folio deposit). `apps/api/src/payments/daraja.spec.ts` covers the helpers.
 
 ## Not built yet
 

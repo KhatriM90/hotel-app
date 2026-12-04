@@ -233,20 +233,26 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
     await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
   });
 
-  it('a callback claiming success is not trusted until the status query agrees', async () => {
+  it('a matching success callback is recorded at once, before the slow status query agrees', async () => {
     const check = await sodaCheck('1');
     const sent = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
     const checkoutId = await checkoutOf(sent.body.id);
-    // The query still says "being processed" (no answer configured).
+    // The status query still says "being processed" (no answer configured), as the sandbox did on 4 Dec 2026.
     await callback(checkoutId, 0, { amount: Number(check.totals.total), receipt: 'TLB1B2C3D4' }).expect(200);
+    expect((await api('k1.bartender').get(`${K1}/mpesa/prompts/${sent.body.id}`).expect(200)).body).toMatchObject({ status: 'paid', receiptNumber: 'TLB1B2C3D4' });
+    expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.status).toBe('closed');
+  });
+
+  it('a success callback with the wrong amount is not trusted: the status query decides and a person checks it', async () => {
+    const check = await sodaCheck('1');
+    const sent = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
+    const checkoutId = await checkoutOf(sent.body.id);
+    await callback(checkoutId, 0, { amount: Number(check.totals.total) - 1, receipt: 'TLH1B2C3D4' }).expect(200);
     expect((await api('k1.bartender').get(`${K1}/mpesa/prompts/${sent.body.id}`).expect(200)).body.status).toBe('awaiting');
     expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.payments).toEqual([]);
-
-    // The sweep asks again later and records it.
     queryAnswer.set(checkoutId, { ResultCode: '0', ResultDesc: 'ok' });
     await mpesa.sweep(new Date(Date.now() + 60_000));
-    expect((await api('k1.bartender').get(`${K1}/mpesa/prompts/${sent.body.id}`).expect(200)).body.status).toBe('paid');
-    expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.status).toBe('closed');
+    expect((await api('k1.bartender').get(`${K1}/mpesa/prompts/${sent.body.id}`).expect(200)).body.status).toBe('needs_review');
   });
 
   it('forged callbacks are refused and unknown ones change nothing', async () => {

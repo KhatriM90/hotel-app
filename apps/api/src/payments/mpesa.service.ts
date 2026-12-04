@@ -69,10 +69,12 @@ const age = (t: Date | null, now: Date) => (t ? (now.getTime() - new Date(t).get
  * asked to prompt the phone. The DB transaction is never held open across the
  * call to Safaricom.
  *
- * Confirm: Safaricom's callback is stored, then the outcome is confirmed with
- * an STK status query. Only a verified success, with the receipt number from
- * the callback and the amount asked for, becomes a payment, once (§9).
- * A background sweep queries prompts whose callback is late.
+ * Confirm: Safaricom's callback (on a secret address) is stored. A success
+ * with a receipt number and exactly the amount asked for becomes a payment at
+ * once, and the STK status query double-checks it afterwards. Anything else
+ * (failure, odd amount) is settled by the status query. Either way a prompt
+ * becomes at most one payment (§9). A background sweep queries prompts whose
+ * callback is late.
  */
 @Injectable()
 export class MpesaService implements OnModuleInit, OnModuleDestroy {
@@ -96,6 +98,8 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopped = true;
+    for (const t of this.pending) clearTimeout(t);
     if (this.timer) clearInterval(this.timer);
   }
 
@@ -313,7 +317,51 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
       this.log.log(`M-PESA callback for ${cb.checkoutRequestId} ignored (unknown, repeated or already settled)`);
       return;
     }
-    await this.verify(rows[0].id, cb);
+    const row = await this.row(SYSTEM_SCOPE, rows[0].id);
+    // A success that names a receipt and exactly the amount asked for, on the secret
+    // callback address, is recorded at once: Safaricom's status query can lag a minute
+    // behind (sandbox, 4 Dec 2026). The query still runs afterwards as a double check.
+    if (cb.resultCode === '0' && row.receiptNumber && row.paidAmount && Money.of(row.paidAmount).equals(row.amount)) {
+      await this.apply(row.id);
+      this.confirmLater(row.id, row.checkoutRequestId!);
+      return;
+    }
+    await this.verify(row.id, cb);
+  }
+
+  private readonly pending = new Set<NodeJS.Timeout>();
+  private stopped = false;
+
+  /**
+   * After recording a payment from its callback, asks Safaricom until it gives a
+   * final answer (about 5 s, 20 s, 1 min, 3 min). A final "not paid" against a
+   * recorded payment is logged and written to the audit trail for accounts.
+   */
+  private confirmLater(id: string, checkoutRequestId: string, attempt = 0): void {
+    const delays = [5_000, 15_000, 40_000, 120_000];
+    if (this.stopped || attempt >= delays.length) return;
+    const t = setTimeout(async () => {
+      this.pending.delete(t);
+      if (this.stopped) return;
+      try {
+        const r = await this.daraja.stkQuery(checkoutRequestId);
+        if (r.state === 'paid') return;
+        if (r.state === 'failed') {
+          const row = await this.row(SYSTEM_SCOPE, id);
+          this.log.error(`M-PESA ${row.receiptNumber} (request ${id}) was recorded from its callback but Safaricom now says: ${r.resultCode} ${r.resultDesc}`);
+          await this.audit.record({
+            action: 'mpesa.verify_mismatch', entityType: 'mpesa_stk_request', entityId: id, propertyId: row.propertyId,
+            reason: `Status query says ${r.resultCode} ${r.resultDesc}; check the M-PESA statement for ${row.receiptNumber}`,
+          });
+          return;
+        }
+      } catch (err) {
+        this.log.warn(`confirm ${id}: ${(err as Error).message}`);
+      }
+      this.confirmLater(id, checkoutRequestId, attempt + 1);
+    }, delays[attempt]);
+    t.unref();
+    this.pending.add(t);
   }
 
   /**
