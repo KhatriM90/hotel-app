@@ -16,12 +16,16 @@ export interface DarajaSettings {
   consumerKey: string;
   consumerSecret: string;
   passkey: string;
+  /** BusinessShortCode: the paybill, or the store (head office) number of a till. */
   shortcode: string;
-  partyB: string;
-  transactionType: 'CustomerPayBillOnline' | 'CustomerBuyGoodsOnline';
 }
 
+export type TransactionType = 'CustomerPayBillOnline' | 'CustomerBuyGoodsOnline';
+
 export interface StkPushInput {
+  /** The paybill (same as the shortcode) or the till number that receives the money. */
+  partyB: string;
+  transactionType: TransactionType;
   amount: number;
   phone: string;
   accountReference: string;
@@ -120,10 +124,10 @@ export class DarajaClient {
       BusinessShortCode: this.s.shortcode,
       Password: stkPassword(this.s.shortcode, this.s.passkey, timestamp),
       Timestamp: timestamp,
-      TransactionType: this.s.transactionType,
+      TransactionType: x.transactionType,
       Amount: x.amount,
       PartyA: x.phone,
-      PartyB: this.s.partyB,
+      PartyB: x.partyB,
       PhoneNumber: x.phone,
       CallBackURL: x.callbackUrl,
       AccountReference: x.accountReference.slice(0, 12),

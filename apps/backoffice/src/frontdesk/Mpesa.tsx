@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { hasPermission } from '@hotel/shared';
 import { api } from '../api';
 import { base, ErrorText, Field, kes, Modal, useAction, useLoad, useSession } from '../ui';
 
@@ -18,6 +19,9 @@ export interface MpesaPrompt {
   note: string | null;
   requestedAt: string;
   requestedBy: string;
+  tillName?: string | null;
+  shortcode?: string;
+  partyB?: string | null;
 }
 
 const STATUS: Record<MpesaPrompt['status'], string> = {
@@ -104,8 +108,21 @@ export function MpesaPromptModal({ folio, onClose, onDone }: { folio: { id: stri
   );
 }
 
-/** Managers and accounts: every prompt, and settling the ones Safaricom could not confirm. */
+/** Managers and accounts: every prompt, and settling the ones Safaricom could not confirm; the group sets up tills. */
 export function MpesaPromptsPage() {
+  const [tab, setTab] = useState<'prompts' | 'tills'>('prompts');
+  return (
+    <>
+      <div className="ys-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'prompts'} className={`ys-btn ${tab === 'prompts' ? '' : 'ghost'}`} onClick={() => setTab('prompts')}>Prompts</button>
+        <button role="tab" aria-selected={tab === 'tills'} className={`ys-btn ${tab === 'tills' ? '' : 'ghost'}`} onClick={() => setTab('tills')}>Tills</button>
+      </div>
+      {tab === 'prompts' ? <PromptsList /> : <TillsPage />}
+    </>
+  );
+}
+
+function PromptsList() {
   const { property } = useSession();
   const [status, setStatus] = useState('');
   const list = useLoad(() => api.get<MpesaPrompt[]>(`${base(property.code)}/mpesa/prompts${status ? `?status=${status}` : ''}`), [property.code, status]);
@@ -124,15 +141,16 @@ export function MpesaPromptsPage() {
       <p className="ys-muted">"Needs checking": look for the payment on the M-PESA statement, then record it with its code or mark it not paid. "Paid, not applied": the bill was already settled or closed, so refund the guest or record it by hand.</p>
       <ErrorText error={list.error} />
       <table className="ys-table">
-        <thead><tr><th>Sent</th><th>For</th><th>Amount</th><th>Phone</th><th>Status</th><th>M-PESA code</th><th>Details</th><th>By</th><th /></tr></thead>
+        <thead><tr><th>Sent</th><th>For</th><th>Amount</th><th>Phone</th><th>Till</th><th>Status</th><th>M-PESA code</th><th>Details</th><th>By</th><th /></tr></thead>
         <tbody>
-          {(list.data ?? []).length === 0 && <tr><td colSpan={9} className="ys-muted">No prompts.</td></tr>}
+          {(list.data ?? []).length === 0 && <tr><td colSpan={10} className="ys-muted">No prompts.</td></tr>}
           {(list.data ?? []).map((p) => (
             <tr key={p.id}>
               <td>{new Date(p.requestedAt).toLocaleString()}</td>
               <td>{p.checkNumber ?? p.folioNumber}</td>
               <td>{kes(p.amount)}</td>
               <td>{p.phone}</td>
+              <td>{p.tillName ?? '—'}<br /><small className="ys-muted">{p.partyB ?? p.shortcode}</small></td>
               <td><span className={`ys-badge ${p.status}`}>{STATUS[p.status]}</span>{p.environment === 'sandbox' && <small className="ys-muted"> sandbox</small>}</td>
               <td>{p.receiptNumber ?? '—'}</td>
               <td>{p.note ?? p.resultDesc ?? ''}</td>
@@ -178,6 +196,137 @@ function ResolveModal({ prompt, onClose, onDone }: { prompt: MpesaPrompt; onClos
         <div className="ys-actions">
           <button type="button" className="ys-btn ghost" onClick={onClose}>Cancel</button>
           <button className="ys-btn" disabled={action.busy}>{outcome === 'paid' ? 'Record payment' : 'Mark not paid'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+interface Till {
+  id: string;
+  name: string;
+  kind: 'till' | 'paybill';
+  shortcode: string;
+  tillNumber: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+}
+interface TillsView {
+  environment: string;
+  tills: Till[];
+  outlets: Array<{ id: string; code: string; name: string; tillId: string | null }>;
+}
+
+/** M-PESA tills and paybills of this property, and which outlet pays into which (owner, admin, group accounts). */
+function TillsPage() {
+  const { property, me } = useSession();
+  const canEdit = hasPermission(me.roles, 'payment.configure');
+  const view = useLoad(() => api.get<TillsView>(`${base(property.code)}/mpesa/tills`), [property.code]);
+  const [editing, setEditing] = useState<Till | 'new' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const v = view.data;
+  async function link(outletCode: string, tillId: string) {
+    setError(null);
+    try {
+      await api.put(`${base(property.code)}/mpesa/outlets/${outletCode}/till`, { tillId: tillId || null });
+      view.reload();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <>
+      <div className="ys-page-head">
+        <h1>M-PESA tills · {property.name}</h1>
+        <span className="spacer" />
+        {canEdit && <button className="ys-btn" onClick={() => setEditing('new')}>Add till or paybill</button>}
+      </div>
+      <p className="ys-muted">
+        A prompt goes to the till linked to the bill's outlet, otherwise to the default till; reception folios use the default till.
+        {v?.environment === 'sandbox' && ' This server uses the Safaricom sandbox: every prompt goes to the test paybill 174379, and the till it would use is shown.'}
+        {' '}Daraja keys and passkeys are kept in the server settings, not here.
+      </p>
+      <ErrorText error={view.error ?? error} />
+      {v && (
+        <>
+          <table className="ys-table">
+            <thead><tr><th>Name</th><th>Type</th><th>Store / paybill number</th><th>Till number</th><th>Default</th><th>Active</th>{canEdit && <th />}</tr></thead>
+            <tbody>
+              {v.tills.length === 0 && <tr><td colSpan={7} className="ys-muted">No tills yet.</td></tr>}
+              {v.tills.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.name}</td><td>{t.kind === 'till' ? 'Till (Buy Goods)' : 'Paybill'}</td><td>{t.shortcode}</td><td>{t.tillNumber ?? '—'}</td>
+                  <td>{t.isDefault ? 'Yes' : ''}</td><td>{t.isActive ? 'Yes' : 'No'}</td>
+                  {canEdit && <td><button className="ys-btn ghost" onClick={() => setEditing(t)}>Edit</button></td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h2>Outlets</h2>
+          <table className="ys-table">
+            <thead><tr><th>Outlet</th><th>Pays into</th></tr></thead>
+            <tbody>
+              {v.outlets.map((o) => (
+                <tr key={o.id}>
+                  <td>{o.name} <small className="ys-muted">{o.code}</small></td>
+                  <td>
+                    <select disabled={!canEdit} value={o.tillId ?? ''} onChange={(e) => void link(o.code, e.target.value)} aria-label={`Till for ${o.name}`}>
+                      <option value="">Default till{v.tills.find((t) => t.isDefault) ? ` (${v.tills.find((t) => t.isDefault)!.name})` : ''}</option>
+                      {v.tills.filter((t) => t.isActive).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {editing && <TillModal till={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); view.reload(); }} />}
+    </>
+  );
+}
+
+function TillModal({ till, onClose, onDone }: { till: Till | null; onClose: () => void; onDone: () => void }) {
+  const { property } = useSession();
+  const [f, setF] = useState({
+    name: till?.name ?? '',
+    kind: till?.kind ?? 'till',
+    shortcode: till?.shortcode ?? '',
+    tillNumber: till?.tillNumber ?? '',
+    isDefault: till?.isDefault ?? false,
+    isActive: till?.isActive ?? true,
+  });
+  const action = useAction();
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const body = { ...f, tillNumber: f.kind === 'till' ? f.tillNumber : null };
+    const ok = await action.run(({ key }) =>
+      till ? api.put(`${base(property.code)}/mpesa/tills/${till.id}`, body) : api.post(`${base(property.code)}/mpesa/tills`, body, key),
+    );
+    if (ok) onDone();
+  }
+  return (
+    <Modal title={till ? `Edit ${till.name}` : 'Add till or paybill'} onClose={onClose}>
+      <form className="ys-form" onSubmit={submit}>
+        <Field label="Name"><input required minLength={2} maxLength={60} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Bars till" /></Field>
+        <Field label="Type">
+          <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as 'till' | 'paybill' })}>
+            <option value="till">Till (Buy Goods)</option>
+            <option value="paybill">Paybill</option>
+          </select>
+        </Field>
+        <Field label={f.kind === 'till' ? 'Store number (head office number)' : 'Paybill number'}>
+          <input required pattern="\d{5,8}" inputMode="numeric" value={f.shortcode} onChange={(e) => setF({ ...f, shortcode: e.target.value })} />
+        </Field>
+        {f.kind === 'till' && (
+          <Field label="Till number"><input required pattern="\d{5,8}" inputMode="numeric" value={f.tillNumber} onChange={(e) => setF({ ...f, tillNumber: e.target.value })} /></Field>
+        )}
+        <label className="ys-check"><input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Default till for this property (reception and unlinked outlets)</label>
+        <label className="ys-check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active</label>
+        <ErrorText error={action.error} />
+        <div className="ys-actions">
+          <button type="button" className="ys-btn ghost" onClick={onClose}>Cancel</button>
+          <button className="ys-btn" disabled={action.busy}>Save</button>
         </div>
       </form>
     </Modal>

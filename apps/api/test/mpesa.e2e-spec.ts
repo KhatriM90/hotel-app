@@ -90,7 +90,9 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
         res.end(JSON.stringify(body));
       };
       if (req.url?.startsWith('/oauth/v1/generate')) {
-        const ok = req.headers.authorization === `Basic ${Buffer.from('test-consumer-key:test-consumer-secret').toString('base64')}`;
+        const ok = ['test-consumer-key:test-consumer-secret', 'store-b-key:store-b-secret'].some(
+          (c) => req.headers.authorization === `Basic ${Buffer.from(c).toString('base64')}`,
+        );
         return ok ? send(200, { access_token: 'tok', expires_in: '3599' }) : send(400, { errorMessage: 'Invalid credentials' });
       }
       const body = await readBody(req);
@@ -163,7 +165,7 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
 
   it('says whether prompts are switched on', async () => {
     const res = await api('k1.waiter').get(`${K1}/mpesa/status`).expect(200);
-    expect(res.body).toEqual({ enabled: true, environment: 'sandbox', shortcode: '174379', kind: 'paybill' });
+    expect(res.body).toEqual({ enabled: true, environment: 'sandbox' });
   });
 
   it('prompts the phone, then records the payment once after the callback is verified, closes the bill and queues SAP', async () => {
@@ -378,5 +380,97 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
     expect(folio.body.payments).toEqual(
       expect.arrayContaining([expect.objectContaining({ tender: 'mpesa', reference: 'TLG1B2C3D4', status: 'confirmed', isDeposit: true, receiptNumber: expect.any(String) })]),
     );
+  });
+
+  describe('tills per property and outlet (K1 has three tills, 4 Dec 2026)', () => {
+    let prod: INestApplication;
+    let prodHttp: ReturnType<INestApplication['getHttpServer']>;
+    const asProd = (user: string) => ({
+      post: (path: string, body: object = {}, key = uniqueKey()) =>
+        request(prodHttp).post(path).set('Authorization', `Bearer ${tokens[user]}`).set('Idempotency-Key', key).send(body),
+    });
+    let tillA: string;
+    let tillB: string;
+
+    beforeAll(async () => {
+      tokens['sw.manager'] = await login(app, 'sw.manager');
+      prod = await startApp({
+        MPESA_ENV: 'production',
+        MPESA_BASE_URL: `http://127.0.0.1:${(daraja.address() as AddressInfo).port}`,
+        MPESA_CONSUMER_KEY: '',
+        MPESA_CONSUMER_SECRET: '',
+        MPESA_STORES: JSON.stringify({ '600200': { consumerKey: 'store-b-key', consumerSecret: 'store-b-secret', passkey: 'store-b-passkey' } }),
+        MPESA_CALLBACK_BASE_URL: 'https://yeastay-live.example',
+        MPESA_CALLBACK_TOKEN: TOKEN,
+        MPESA_SWEEP_ENABLED: 'false',
+      });
+      prodHttp = prod.getHttpServer();
+    });
+    afterAll(async () => {
+      await prod.close();
+    });
+
+    it('only the group (owner, admin, group accounts) sets up tills; managers can see them', async () => {
+      await api('k1.manager').post(`${K1}/mpesa/tills`, { name: 'Bars', kind: 'till', shortcode: '600100', tillNumber: '5000001' }).expect(403);
+      const a = await api('owner').post(`${K1}/mpesa/tills`, { name: 'Bars', kind: 'till', shortcode: '600100', tillNumber: '5000001', isDefault: true }).expect(200);
+      tillA = a.body.tills.find((t: { name: string }) => t.name === 'Bars').id;
+      const b = await api('owner').post(`${K1}/mpesa/tills`, { name: 'Cocktail', kind: 'till', shortcode: '600200', tillNumber: '5000002' }).expect(200);
+      tillB = b.body.tills.find((t: { name: string }) => t.name === 'Cocktail').id;
+      await api('owner').post(`${K1}/mpesa/tills`, { name: 'Bad', kind: 'till', shortcode: '600300' }).expect(400); // a till needs its number
+      await api('owner').post(`${K1}/mpesa/tills`, { name: 'Bars', kind: 'paybill', shortcode: '600300' }).expect(409);
+      await api('owner').put(`${K1}/mpesa/outlets/K1-COCKTAIL/till`, { tillId: tillB }).expect(200);
+      await api('k1.manager').put(`${K1}/mpesa/outlets/K1-COCKTAIL/till`, { tillId: tillA }).expect(403);
+      const list = await api('k1.manager').get(`${K1}/mpesa/tills`).expect(200);
+      expect(list.body.tills.map((t: { name: string; isDefault: boolean }) => [t.name, t.isDefault])).toEqual([['Bars', true], ['Cocktail', false]]);
+      expect(list.body.outlets.find((o: { code: string }) => o.code === 'K1-COCKTAIL').tillId).toBe(tillB);
+      // Another property's till cannot be linked here.
+      await api('owner').put('/api/properties/SW/mpesa/outlets/SW-MAINBAR/till', { tillId: tillB }).expect(404);
+    });
+
+    it('live: a bill is prompted to its outlet\'s till (Buy Goods, store number, own keys and passkey)', async () => {
+      const check = await sodaCheck('1');
+      const sent = await asProd('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
+      expect(sent.body).toMatchObject({ status: 'awaiting', tillName: 'Cocktail', shortcode: '600200', partyB: '5000002', environment: 'production' });
+      const push = pushes.at(-1)!;
+      expect(push).toMatchObject({ BusinessShortCode: '600200', PartyB: '5000002', TransactionType: 'CustomerBuyGoodsOnline' });
+      expect(Buffer.from(String(push.Password), 'base64').toString()).toBe(`600200store-b-passkey${push.Timestamp}`);
+      expect(push.CallBackURL).toBe(`https://yeastay-live.example/api/integrations/mpesa/stk-callback/${TOKEN}`);
+      // The callback is matched and recorded as before.
+      await request(prodHttp).post(`/api/integrations/mpesa/stk-callback/${TOKEN}`).send({
+        Body: { stkCallback: { MerchantRequestID: 'm', CheckoutRequestID: await checkoutOf(sent.body.id), ResultCode: 0, ResultDesc: 'ok',
+          CallbackMetadata: { Item: [{ Name: 'Amount', Value: Number(check.totals.total) }, { Name: 'MpesaReceiptNumber', Value: 'TLJ1B2C3D4' }] } } },
+      }).expect(200);
+      expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.status).toBe('closed');
+    });
+
+    it('live: other outlets use the default till; a store with no keys on the server is refused before anything is sent', async () => {
+      await api('owner').put(`${K1}/mpesa/outlets/K1-COCKTAIL/till`, { tillId: null }).expect(200); // back to the default (store 600100)
+      const check = await sodaCheck('1');
+      const before = pushes.length;
+      const res = await asProd('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(409);
+      expect(res.body.error).toBe('mpesa_no_keys');
+      expect(res.body.message).toContain('600100');
+      expect(pushes.length).toBe(before);
+      await api('owner').put(`${K1}/mpesa/outlets/K1-COCKTAIL/till`, { tillId: tillB }).expect(200);
+    });
+
+    it('live: a property with no till and no server shortcode cannot prompt', async () => {
+      const today = (await api('owner').get('/api/properties/SW').expect(200)).body.currentBusinessDate;
+      const res = await api('sw.reception')
+        .post('/api/properties/SW/reservations', {
+          source: 'phone',
+          guest: { firstName: 'Till', lastName: 'Guest', phone: '+254708374149', nationality: 'KE', kraPin: 'A123456780Z' },
+          arrival: today, departure: addDays(today, 1), rooms: [{ roomTypeCode: 'STD', ratePlanCode: 'RACK', adults: 1 }],
+        })
+        .expect(201);
+      const r = await asProd('sw.reception').post(`/api/properties/SW/mpesa/folios/${res.body.stays[0].folioId}/prompt`, { phone: '0708374149', amount: '100.00' }).expect(409);
+      expect(r.body.error).toBe('mpesa_no_till');
+    });
+
+    it('sandbox: prompts still go to the sandbox paybill, but remember the till they would use', async () => {
+      const check = await sodaCheck('1');
+      const sent = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
+      expect(sent.body).toMatchObject({ tillName: 'Cocktail', shortcode: '174379', partyB: '174379', environment: 'sandbox' });
+    });
   });
 });

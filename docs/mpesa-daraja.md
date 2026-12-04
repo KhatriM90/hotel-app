@@ -21,6 +21,17 @@ PIN; the payment appears on the bill or folio by itself.
 5. Cancelled (1032), timed out (1037), wrong PIN (2001), no funds (1) → "Not paid", nothing recorded; the bill is free for another try.
 6. A sweep every 15 s queries prompts whose callback is late. Paid but no receipt after 2 minutes, wrong amount, a receipt already used, or no answer after 5 minutes → **Needs checking**. Money for a bill that was voided or settled meanwhile → **Paid, not applied** (refund or record by hand).
 
+## Tills per property and outlet
+
+K1 has three tills and each other property its own (4 Dec 2026). Back office → **M-PESA prompts → Tills** (owner, admin and group accounts edit; managers see):
+
+- Add each **till** (Buy Goods: its **store number** and **till number**) or **paybill** (its number). Mark one as the property's **default**.
+- Link each outlet to its till. An outlet with no link, and every reception folio, uses the default till.
+- A prompt remembers the till, store number and till number it used, so its status checks go to the same place and the prompts list shows where the money went.
+- Daraja keys and passkeys are **not** stored in the database. Each store/paybill number needs an entry in `MPESA_STORES` on the server (or uses the server-wide `MPESA_CONSUMER_KEY`/`SECRET`/`PASSKEY`). A till whose store has no keys is refused before anything is sent.
+- On the **sandbox** every prompt goes to the test paybill 174379 (Safaricom has no test tills); the till it would use is still recorded. The first real till test is a small live payment.
+- In production, an outlet with no linked till and no default till cannot send prompts (unless `MPESA_SHORTCODE` is set server-wide).
+
 ## Settings (per stack, `deploy/env/<stack>.env`)
 
 | Variable | Sandbox | Production |
@@ -28,11 +39,12 @@ PIN; the payment appears on the bill or folio by itself.
 | `MPESA_ENV` | `sandbox` | `production` |
 | `MPESA_CONSUMER_KEY` / `MPESA_CONSUMER_SECRET` | from your app at developer.safaricom.co.ke → My Apps | from the production app after Go Live |
 | `MPESA_PASSKEY` | leave empty (public sandbox passkey is built in) | Lipa na M-PESA Online passkey Safaricom emails after Go Live |
-| `MPESA_SHORTCODE` | leave empty (`174379`) | the paybill or the till's **store number** (head office) |
-| `MPESA_TRANSACTION_TYPE` | leave empty (paybill) | `CustomerPayBillOnline` or `CustomerBuyGoodsOnline` (till) |
-| `MPESA_PARTY_B` | leave empty | the till number for Buy Goods; empty for paybill |
+| `MPESA_SHORTCODE` | leave empty (`174379`) | usually empty: tills are set up per property in the back office. Only for a single server-wide paybill/store |
+| `MPESA_TRANSACTION_TYPE` | leave empty (paybill) | only with `MPESA_SHORTCODE`: `CustomerPayBillOnline` or `CustomerBuyGoodsOnline` |
+| `MPESA_PARTY_B` | leave empty | only with `MPESA_SHORTCODE`: the till number for Buy Goods |
 | `MPESA_CALLBACK_BASE_URL` | `https://yeastay-test.duckdns.org` | the live site's address |
 | `MPESA_CALLBACK_TOKEN` | `openssl rand -hex 24` | a different `openssl rand -hex 24` |
+| `MPESA_STORES` | leave empty | JSON of keys per store/paybill number: `{"600100":{"consumerKey":"…","consumerSecret":"…","passkey":"…"}}` |
 
 Prompts stay switched off until the key, secret, callback URL and token are set. The callback must be public HTTPS; the DuckDNS name follows the EC2's changing IP, so it keeps working after restarts.
 
@@ -53,6 +65,5 @@ The sandbox sometimes answers status queries slowly or with "being processed"; t
 ## Not built yet
 
 - C2B paybill/till confirmations (guest pays without a prompt, matched by account number) and an unmatched-payments list.
-- One shortcode per property (today one per stack). Needed if each property has its own paybill/till.
 - Refunds through Daraja (B2C/reversal); refunds stay manual in the M-PESA portal.
 - SAP posting of folio payments (same as typed folio payments today).

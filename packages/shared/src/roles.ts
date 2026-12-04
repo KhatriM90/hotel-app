@@ -73,6 +73,8 @@ export const PERMISSIONS = {
   'folio.charge': ['owner', 'area_manager', 'manager', 'receptionist', 'cashier'],
   'payment.take': ['owner', 'area_manager', 'manager', 'receptionist', 'cashier'],
   'payment.confirm': ['owner', 'area_manager', 'manager', 'receptionist', 'cashier', 'accountant'],
+  // Which M-PESA till or paybill each outlet's money goes to (INT-01). Redirecting money is restricted to the group.
+  'payment.configure': ['owner', 'admin', 'group_accounts'],
 
   // Restaurant, bar and kitchen POS (POS-*)
   'pos.use': ['owner', 'area_manager', 'manager', 'cashier', 'waiter', 'bartender'],

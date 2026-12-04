@@ -1,9 +1,9 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { CurrentProperty, PropertyScoped, Public, RequirePermission } from '../auth/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { Amount, CurrentPropertyT } from '../frontoffice/common';
-import { IDEMPOTENCY_HEADER } from '../idempotency/idempotency';
+import { IDEMPOTENCY_HEADER, Idempotent } from '../idempotency/idempotency';
 import { MpesaService } from './mpesa.service';
 
 const Phone = z.string().trim().min(9).max(20);
@@ -13,6 +13,18 @@ const Resolve = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('paid'), receiptNumber: z.string().trim().regex(/^[A-Za-z0-9]{8,12}$/, 'the 10-character M-PESA code') }),
   z.object({ outcome: z.literal('failed'), reason: z.string().trim().min(3).max(500) }),
 ]);
+const Digits = z.string().trim().regex(/^\d{5,8}$/, '5 to 8 digits');
+const TillBody = z
+  .object({
+    name: z.string().trim().min(2).max(60),
+    kind: z.enum(['till', 'paybill']),
+    shortcode: Digits,
+    tillNumber: Digits.nullish(),
+    isDefault: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+const OutletTill = z.object({ tillId: z.string().uuid().nullable() }).strict();
 const ListQuery = z.object({
   status: z.enum(['sending', 'awaiting', 'paid', 'failed', 'unapplied', 'needs_review']).optional(),
   checkId: z.string().uuid().optional(),
@@ -97,6 +109,32 @@ export class MpesaController {
   @RequirePermission('payment.take')
   recheckFolio(@CurrentProperty() p: CurrentPropertyT, @Param('id', ParseUUIDPipe) id: string) {
     return this.mpesa.recheck(p.id, id);
+  }
+
+  @Get('tills')
+  @RequirePermission('payment.confirm')
+  tills(@CurrentProperty() p: CurrentPropertyT) {
+    return this.mpesa.tills(p.id);
+  }
+
+  @Post('tills')
+  @HttpCode(200)
+  @RequirePermission('payment.configure')
+  @Idempotent()
+  createTill(@CurrentProperty() p: CurrentPropertyT, @Body(new ZodPipe(TillBody)) b: B<typeof TillBody>) {
+    return this.mpesa.saveTill(p.id, null, b);
+  }
+
+  @Put('tills/:id')
+  @RequirePermission('payment.configure')
+  updateTill(@CurrentProperty() p: CurrentPropertyT, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(TillBody)) b: B<typeof TillBody>) {
+    return this.mpesa.saveTill(p.id, id, b);
+  }
+
+  @Put('outlets/:outletCode/till')
+  @RequirePermission('payment.configure')
+  setOutletTill(@CurrentProperty() p: CurrentPropertyT, @Param('outletCode') code: string, @Body(new ZodPipe(OutletTill)) b: B<typeof OutletTill>) {
+    return this.mpesa.setOutletTill(p.id, code, b.tillId);
   }
 
   @Post('prompts/:id/resolve')

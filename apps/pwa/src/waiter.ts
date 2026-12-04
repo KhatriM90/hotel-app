@@ -98,6 +98,8 @@ interface Check {
   mpesaPrompts?: MpesaPrompt[];
   offline?: boolean;
 }
+const TENDER_LABEL: Record<string, string> = { cash: 'Cash', mpesa: 'M-PESA', card: 'Card', bank_transfer: 'Bank', other: 'Other' };
+
 interface MpesaPrompt {
   id: string;
   status: 'sending' | 'awaiting' | 'paid' | 'failed' | 'unapplied' | 'needs_review';
@@ -568,6 +570,10 @@ export class WaiterApp {
           <div class="totals">
             ${this.basket.length ? `<div><span>Not sent yet</span><span>KSh ${kes(basketTotal)}</span></div>` : ''}
             ${Number(c.totals.paid) || Number(c.totals.roomCharged) ? `<div><span>Paid / charged</span><span>KSh ${kes(addMoney(c.totals.paid, c.totals.roomCharged))}</span></div>` : ''}
+            ${c.payments
+              .filter((p) => p.status !== 'failed')
+              .map((p) => `<div class="pay-line"><span>${esc(TENDER_LABEL[p.tender] ?? p.tender)}${p.reference ? ` ${esc(p.reference)}` : ''}${p.status === 'pending' ? ' (pending)' : ''}</span><span>KSh ${kes(p.amount)}</span></div>`)
+              .join('')}
             ${Number(c.totals.pending) ? `<div><span>Pending payment</span><span>KSh ${kes(c.totals.pending)}</span></div>` : ''}
             ${(c.mpesaPrompts ?? [])
               .map((p) => `<div class="mpesa-wait"><span>${p.status === 'needs_review' ? 'M-PESA: needs a manager to check' : `M-PESA prompt to ${esc(p.phone)}`}</span><span>KSh ${kes(p.amount)} <button type="button" class="link" data-stk="${p.id}">Check</button></span></div>`)
@@ -1423,7 +1429,7 @@ export class WaiterApp {
 
   /** What I sold in my shift, or today when no shift is open. Managers also see each member of staff. */
   private async mySales(): Promise<void> {
-    type Bill = Pick<CheckSummary, 'id' | 'number' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'>;
+    type Bill = Pick<CheckSummary, 'id' | 'number' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'> & { mpesaCodes?: string | null };
     const r = await api.get<{
       shiftNumber: string | null;
       since: string | null;
@@ -1441,7 +1447,7 @@ export class WaiterApp {
       `<p class="muted">${r.shiftNumber ? `Shift ${esc(r.shiftNumber)}, since ${esc(time(r.since!))}` : `Trading day ${esc(r.businessDate ?? '')} (no cash shift open)`}</p>
        <p><strong>${count(r.bills.length)} · KSh ${kes(r.total)}</strong></p>
        <h3>Items sold</h3>${list(r.items.map((i) => `${esc(String(i.quantity))} × ${esc(i.name)} · KSh ${kes(i.amount)}`), 'Nothing sold yet.')}
-       <h3>Bills</h3>${list(r.bills.map((b) => `${esc(b.number)} · KSh ${kes(b.total)}${b.closedAt ? ` · ${esc(time(b.closedAt))}` : ''}${sapLabel(b) ? ` · ${esc(sapLabel(b))}` : ''}`), 'No bills yet.')}
+       <h3>Bills</h3>${list(r.bills.map((b) => `${esc(b.number)} · KSh ${kes(b.total)}${b.closedAt ? ` · ${esc(time(b.closedAt))}` : ''}${b.mpesaCodes ? ` · M-PESA ${esc(b.mpesaCodes)}` : ''}${sapLabel(b) ? ` · ${esc(sapLabel(b))}` : ''}`), 'No bills yet.')}
        ${r.staff ? `<h3>All staff, ${esc(r.businessDate ?? '')}</h3>${list(r.staff.map((s) => `${esc(s.name)} · ${count(s.bills)} · KSh ${kes(s.total)}`), 'No sales yet.')}` : ''}`,
       { submit: 'Close' },
     );

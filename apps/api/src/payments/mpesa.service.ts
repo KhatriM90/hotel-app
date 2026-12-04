@@ -7,7 +7,6 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Money } from '@hotel/shared';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +17,7 @@ import { requestContext, SYSTEM_SCOPE } from '../db/request-context';
 import { conflict, isPgError, withSavepoint } from '../frontoffice/common';
 import { FoliosService } from '../frontoffice/folios.service';
 import { PosSettlementService } from '../pos/settlement.service';
-import { DARAJA_URLS, DarajaClient, maskPhone, normalisePhone, parseStkCallback, SANDBOX_PASSKEY, StkCallback } from './daraja.client';
+import { DARAJA_URLS, DarajaClient, maskPhone, normalisePhone, parseStkCallback, SANDBOX_PASSKEY, StkCallback, TransactionType } from './daraja.client';
 
 type Status = 'sending' | 'awaiting' | 'paid' | 'failed' | 'unapplied' | 'needs_review';
 
@@ -38,12 +37,32 @@ interface Row {
   requestedBy: string;
   requestedAt: Date;
   lastQueryAt: Date | null;
+  shortcode: string;
+  partyB: string | null;
+  transactionType: TransactionType | null;
+}
+
+export interface TillInput {
+  name: string;
+  kind: 'till' | 'paybill';
+  shortcode: string;
+  tillNumber?: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+}
+
+export interface Destination {
+  tillId: string | null;
+  tillName: string | null;
+  shortcode: string;
+  partyB: string;
+  transactionType: TransactionType;
 }
 
 const ROW = `id, property_id AS "propertyId", check_id AS "checkId", folio_id AS "folioId", amount::text AS amount, phone,
   account_reference AS "accountReference", status, checkout_request_id AS "checkoutRequestId", receipt_number AS "receiptNumber",
   paid_amount::text AS "paidAmount", callback_at AS "callbackAt", requested_by AS "requestedBy", requested_at AS "requestedAt",
-  last_query_at AS "lastQueryAt"`;
+  last_query_at AS "lastQueryAt", shortcode, party_b AS "partyB", transaction_type AS "transactionType"`;
 
 /** Timings for prompts whose callback is late or never comes (seconds). */
 export const MPESA_TIMING = {
@@ -79,7 +98,6 @@ const age = (t: Date | null, now: Date) => (t ? (now.getTime() - new Date(t).get
 @Injectable()
 export class MpesaService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Mpesa');
-  private client: DarajaClient | null = null;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -103,40 +121,82 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
+  /** Prompts can be sent: some Daraja keys, and a public callback address. */
   get enabled(): boolean {
     const c = this.config;
-    return Boolean(c.MPESA_CONSUMER_KEY && c.MPESA_CONSUMER_SECRET && this.passkey && c.MPESA_CALLBACK_BASE_URL && c.MPESA_CALLBACK_TOKEN);
+    const keys = Boolean(c.MPESA_CONSUMER_KEY && c.MPESA_CONSUMER_SECRET) || Object.keys(c.MPESA_STORES).length > 0;
+    return keys && Boolean(c.MPESA_CALLBACK_BASE_URL && c.MPESA_CALLBACK_TOKEN);
   }
 
-  private get passkey(): string | undefined {
-    return this.config.MPESA_PASSKEY ?? (this.config.MPESA_ENV === 'sandbox' ? SANDBOX_PASSKEY : undefined);
+  private off(): never {
+    // 409, not 503: the tablets treat 503 as "server unreachable" and would queue the payment.
+    throw conflict('M-PESA prompts are not set up on this server', 'mpesa_off');
   }
 
-  private get daraja(): DarajaClient {
-    if (!this.enabled) throw new ServiceUnavailableException({ statusCode: 503, error: 'mpesa_off', message: 'M-PESA prompts are not set up on this server' });
-    if (!this.client) {
+  private readonly clients = new Map<string, DarajaClient>();
+
+  /** The Daraja client for one store/business shortcode: its own keys from MPESA_STORES, else the server's. */
+  private daraja(shortcode: string): DarajaClient {
+    if (!this.enabled) this.off();
+    let client = this.clients.get(shortcode);
+    if (!client) {
       const c = this.config;
-      this.client = new DarajaClient({
-        baseUrl: c.MPESA_BASE_URL ?? DARAJA_URLS[c.MPESA_ENV],
-        consumerKey: c.MPESA_CONSUMER_KEY!,
-        consumerSecret: c.MPESA_CONSUMER_SECRET!,
-        passkey: this.passkey!,
-        shortcode: c.MPESA_SHORTCODE,
-        partyB: c.MPESA_PARTY_B ?? c.MPESA_SHORTCODE,
-        transactionType: c.MPESA_TRANSACTION_TYPE,
-      });
+      const own = c.MPESA_STORES[shortcode];
+      const passkey = own?.passkey ?? c.MPESA_PASSKEY ?? (c.MPESA_ENV === 'sandbox' ? SANDBOX_PASSKEY : undefined);
+      const consumerKey = own?.consumerKey ?? c.MPESA_CONSUMER_KEY;
+      const consumerSecret = own?.consumerSecret ?? c.MPESA_CONSUMER_SECRET;
+      if (!passkey || !consumerKey || !consumerSecret) {
+        throw conflict(`No Daraja keys or passkey on this server for M-PESA shortcode ${shortcode}`, 'mpesa_no_keys');
+      }
+      client = new DarajaClient({ baseUrl: c.MPESA_BASE_URL ?? DARAJA_URLS[c.MPESA_ENV], consumerKey, consumerSecret, passkey, shortcode });
+      this.clients.set(shortcode, client);
     }
-    return this.client;
+    return client;
+  }
+
+  /**
+   * Where a prompt sends the money: the till of the bill's outlet, else the
+   * property's default till, else the server-wide shortcode. On the sandbox
+   * every prompt goes to the sandbox shortcode (Safaricom has no test tills),
+   * but the till it would use is still recorded.
+   */
+  async destination(q: Queryable, propertyId: string, outletId: string | null): Promise<Destination> {
+    const { rows } = await q.query<{ id: string; name: string; kind: 'till' | 'paybill'; shortcode: string; tillNumber: string | null }>(
+      `SELECT t.id, t.name, t.kind, t.shortcode, t.till_number AS "tillNumber"
+         FROM mpesa_tills t
+        WHERE t.property_id = $1 AND t.is_active
+          AND (t.id = (SELECT till_id FROM mpesa_outlet_tills WHERE outlet_id = $2) OR t.is_default)
+        ORDER BY (t.id = (SELECT till_id FROM mpesa_outlet_tills WHERE outlet_id = $2)) DESC NULLS LAST LIMIT 1`,
+      [propertyId, outletId],
+    );
+    const till = rows[0] ?? null;
+    const c = this.config;
+    if (c.MPESA_ENV === 'sandbox' || !till) {
+      const shortcode = c.MPESA_SHORTCODE ?? (c.MPESA_ENV === 'sandbox' ? '174379' : null);
+      if (!shortcode) {
+        throw conflict('No M-PESA till or paybill is set up for this outlet; ask a manager to set one up under M-PESA prompts → Tills', 'mpesa_no_till');
+      }
+      const transactionType = c.MPESA_TRANSACTION_TYPE;
+      return {
+        tillId: till?.id ?? null,
+        tillName: till?.name ?? null,
+        shortcode,
+        partyB: c.MPESA_PARTY_B ?? shortcode,
+        transactionType,
+      };
+    }
+    return {
+      tillId: till.id,
+      tillName: till.name,
+      shortcode: till.shortcode,
+      partyB: till.kind === 'till' ? till.tillNumber! : till.shortcode,
+      transactionType: till.kind === 'till' ? 'CustomerBuyGoodsOnline' : 'CustomerPayBillOnline',
+    };
   }
 
   /** What the tablets and reception screens need to know. */
   status() {
-    return {
-      enabled: this.enabled,
-      environment: this.config.MPESA_ENV,
-      shortcode: this.enabled ? this.config.MPESA_SHORTCODE : null,
-      kind: this.config.MPESA_TRANSACTION_TYPE === 'CustomerBuyGoodsOnline' ? 'till' : 'paybill',
-    };
+    return { enabled: this.enabled, environment: this.config.MPESA_ENV };
   }
 
   private callbackUrl(): string {
@@ -149,20 +209,22 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
 
   async promptForCheck(propertyId: string, checkId: string, input: { phone: string; amount?: string | null }, key: string) {
     const phone = this.phone(input.phone);
-    void this.daraja;
+    if (!this.enabled) this.off();
     const existing = await this.byKey(propertyId, key);
     if (existing) return existing;
     const id = await this.db.tx(async (q) => {
       const { check, due } = await this.settlement.promptable(q, propertyId, checkId);
       const amount = this.wholeShillings(input.amount ?? due, due);
-      return this.insert(q, { propertyId, checkId: check.id, folioId: null, amount, phone, reference: check.number, key });
+      const to = await this.destination(q, propertyId, check.outletId);
+      this.daraja(to.shortcode); // refuses a till whose store has no keys on this server
+      return this.insert(q, { propertyId, checkId: check.id, folioId: null, amount, phone, reference: check.number, key, to });
     });
     return this.send(propertyId, id);
   }
 
   async promptForFolio(propertyId: string, folioId: string, input: { phone: string; amount: string }, key: string) {
     const phone = this.phone(input.phone);
-    void this.daraja;
+    if (!this.enabled) this.off();
     const existing = await this.byKey(propertyId, key);
     if (existing) return existing;
     const id = await this.db.tx(async (q) => {
@@ -170,7 +232,9 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
       if (folio.status !== 'open') throw conflict(`Folio ${folio.number} is closed`, 'folio_closed');
       if (['cancelled', 'no_show', 'checked_out'].includes(folio.stayStatus)) throw conflict(`Stay ${folio.stayNumber} is ${folio.stayStatus}`, 'stay_closed');
       const amount = this.wholeShillings(input.amount, null);
-      return this.insert(q, { propertyId, checkId: null, folioId: folio.id, amount, phone, reference: folio.number, key });
+      const to = await this.destination(q, propertyId, null);
+      this.daraja(to.shortcode);
+      return this.insert(q, { propertyId, checkId: null, folioId: folio.id, amount, phone, reference: folio.number, key, to });
     });
     return this.send(propertyId, id);
   }
@@ -195,17 +259,18 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
 
   private async insert(
     q: Queryable,
-    x: { propertyId: string; checkId: string | null; folioId: string | null; amount: string; phone: string; reference: string; key: string },
+    x: { propertyId: string; checkId: string | null; folioId: string | null; amount: string; phone: string; reference: string; key: string; to: Destination },
   ): Promise<string> {
     const user = requestContext.get()?.user;
     if (!user) throw new BadRequestException('Signed-in staff only');
     try {
       const { rows } = await withSavepoint(q, 'mpesa_insert', () =>
         q.query<{ id: string }>(
-          `INSERT INTO mpesa_stk_requests (property_id, check_id, folio_id, amount, phone, account_reference, environment, shortcode, idempotency_key, requested_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-          [x.propertyId, x.checkId, x.folioId, x.amount, x.phone, accountReference(x.reference), this.config.MPESA_ENV, this.config.MPESA_SHORTCODE,
-           x.key, user.id],
+          `INSERT INTO mpesa_stk_requests (property_id, check_id, folio_id, amount, phone, account_reference, environment, shortcode, idempotency_key, requested_by,
+                                           till_id, party_b, transaction_type)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+          [x.propertyId, x.checkId, x.folioId, x.amount, x.phone, accountReference(x.reference), this.config.MPESA_ENV, x.to.shortcode,
+           x.key, user.id, x.to.tillId, x.to.partyB, x.to.transactionType],
         ),
       );
       await this.audit.record({
@@ -238,7 +303,9 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
     const row = await this.row(SYSTEM_SCOPE, id);
     let result;
     try {
-      result = await this.daraja.stkPush({
+      result = await this.daraja(row.shortcode).stkPush({
+        partyB: row.partyB ?? row.shortcode,
+        transactionType: row.transactionType ?? 'CustomerPayBillOnline',
         amount: Number(Money.of(row.amount).toString().split('.')[0]),
         phone: row.phone,
         accountReference: row.accountReference,
@@ -323,7 +390,7 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
     // behind (sandbox, 4 Dec 2026). The query still runs afterwards as a double check.
     if (cb.resultCode === '0' && row.receiptNumber && row.paidAmount && Money.of(row.paidAmount).equals(row.amount)) {
       await this.apply(row.id);
-      this.confirmLater(row.id, row.checkoutRequestId!);
+      this.confirmLater(row.id, row.shortcode, row.checkoutRequestId!);
       return;
     }
     await this.verify(row.id, cb);
@@ -337,14 +404,14 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
    * final answer (about 5 s, 20 s, 1 min, 3 min). A final "not paid" against a
    * recorded payment is logged and written to the audit trail for accounts.
    */
-  private confirmLater(id: string, checkoutRequestId: string, attempt = 0): void {
+  private confirmLater(id: string, shortcode: string, checkoutRequestId: string, attempt = 0): void {
     const delays = [5_000, 15_000, 40_000, 120_000];
     if (this.stopped || attempt >= delays.length) return;
     const t = setTimeout(async () => {
       this.pending.delete(t);
       if (this.stopped) return;
       try {
-        const r = await this.daraja.stkQuery(checkoutRequestId);
+        const r = await this.daraja(shortcode).stkQuery(checkoutRequestId);
         if (r.state === 'paid') return;
         if (r.state === 'failed') {
           const row = await this.row(SYSTEM_SCOPE, id);
@@ -358,7 +425,7 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
       } catch (err) {
         this.log.warn(`confirm ${id}: ${(err as Error).message}`);
       }
-      this.confirmLater(id, checkoutRequestId, attempt + 1);
+      this.confirmLater(id, shortcode, checkoutRequestId, attempt + 1);
     }, delays[attempt]);
     t.unref();
     this.pending.add(t);
@@ -372,7 +439,7 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
   async verify(id: string, cb?: StkCallback, now: Date = new Date()): Promise<void> {
     const row = await this.row(SYSTEM_SCOPE, id);
     if (row.status !== 'awaiting' || !row.checkoutRequestId) return;
-    const result = await this.daraja.stkQuery(row.checkoutRequestId, now);
+    const result = await this.daraja(row.shortcode).stkQuery(row.checkoutRequestId, now);
     await this.db.tx(
       (q) =>
         q.query(`UPDATE mpesa_stk_requests SET query_attempts = query_attempts + 1, last_query_at = $2 WHERE id = $1 AND status = 'awaiting'`, [id, now]),
@@ -565,6 +632,80 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
     return this.get(propertyId, id);
   }
 
+  // -------------------------------------------------------------------------
+  // Tills and paybills per property and outlet
+  // -------------------------------------------------------------------------
+
+  async tills(propertyId: string) {
+    return this.db.tx(async (q) => {
+      const { rows: tills } = await q.query(
+        `SELECT id, name, kind, shortcode, till_number AS "tillNumber", is_default AS "isDefault", is_active AS "isActive"
+           FROM mpesa_tills WHERE property_id = $1 ORDER BY is_default DESC, name`,
+        [propertyId],
+      );
+      const { rows: outlets } = await q.query(
+        `SELECT o.id, o.code, o.name, ot.till_id AS "tillId"
+           FROM outlets o LEFT JOIN mpesa_outlet_tills ot ON ot.outlet_id = o.id
+          WHERE o.property_id = $1 AND o.is_active ORDER BY o.name`,
+        [propertyId],
+      );
+      return { environment: this.config.MPESA_ENV, tills, outlets };
+    }, { all: false, propertyIds: [propertyId] });
+  }
+
+  async saveTill(propertyId: string, id: string | null, x: TillInput) {
+    const user = requestContext.get()?.user;
+    if (x.kind === 'till' && !x.tillNumber) throw new BadRequestException('A till needs its till number as well as the store number');
+    const tillNumber = x.kind === 'till' ? x.tillNumber! : null;
+    return this.db.tx(async (q) => {
+      if (x.isDefault) {
+        await q.query('UPDATE mpesa_tills SET is_default = false, updated_at = now() WHERE property_id = $1 AND is_default AND id IS DISTINCT FROM $2', [propertyId, id]);
+      }
+      try {
+        const { rows } = await withSavepoint(q, 'mpesa_till', () =>
+          id
+            ? q.query<{ id: string }>(
+                `UPDATE mpesa_tills SET name = $3, kind = $4, shortcode = $5, till_number = $6, is_default = $7, is_active = $8, updated_at = now()
+                  WHERE property_id = $1 AND id = $2 RETURNING id`,
+                [propertyId, id, x.name, x.kind, x.shortcode, tillNumber, x.isDefault, x.isActive],
+              )
+            : q.query<{ id: string }>(
+                `INSERT INTO mpesa_tills (property_id, name, kind, shortcode, till_number, is_default, is_active, created_by)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+                [propertyId, x.name, x.kind, x.shortcode, tillNumber, x.isDefault, x.isActive, user?.id ?? null],
+              ),
+        );
+        if (!rows[0]) throw new NotFoundException('Till not found at this property');
+        await this.audit.record({ action: id ? 'mpesa.till.update' : 'mpesa.till.create', entityType: 'mpesa_till', entityId: rows[0].id, propertyId, newValues: x });
+      } catch (err) {
+        if (isPgError(err, '23505')) throw conflict(`There is already a till called ${x.name} here`, 'duplicate_till');
+        if (isPgError(err, '23514')) throw new BadRequestException('A default till must be active');
+        throw err;
+      }
+    }, { all: false, propertyIds: [propertyId] }).then(() => this.tills(propertyId));
+  }
+
+  async setOutletTill(propertyId: string, outletCode: string, tillId: string | null) {
+    const user = requestContext.get()?.user;
+    await this.db.tx(async (q) => {
+      const { rows } = await q.query<{ id: string }>('SELECT id FROM outlets WHERE property_id = $1 AND code = $2', [propertyId, outletCode]);
+      if (!rows[0]) throw new NotFoundException(`Outlet ${outletCode} not found at this property`);
+      if (!tillId) {
+        await q.query('DELETE FROM mpesa_outlet_tills WHERE outlet_id = $1', [rows[0].id]);
+      } else {
+        const { rowCount } = await q.query('SELECT 1 FROM mpesa_tills WHERE property_id = $1 AND id = $2 AND is_active', [propertyId, tillId]);
+        if (!rowCount) throw new NotFoundException('Till not found or not active at this property');
+        await q.query(
+          `INSERT INTO mpesa_outlet_tills (outlet_id, property_id, till_id, updated_by) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (outlet_id) DO UPDATE SET till_id = EXCLUDED.till_id, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [rows[0].id, propertyId, tillId, user?.id ?? null],
+        );
+      }
+      await this.audit.record({ action: 'mpesa.outlet_till', entityType: 'outlet', entityId: rows[0].id, propertyId, newValues: { tillId } });
+    }, { all: false, propertyIds: [propertyId] });
+    return this.tills(propertyId);
+  }
+
   private async row(scope: { all: boolean; propertyIds: string[] }, id: string): Promise<Row> {
     const { rows } = await this.db.tx((q) => q.query<Row>(`SELECT ${ROW} FROM mpesa_stk_requests WHERE id = $1`, [id]), scope);
     if (!rows[0]) throw new NotFoundException('M-PESA prompt not found at this property');
@@ -585,8 +726,9 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
                   r.check_id AS "checkId", c.number AS "checkNumber", r.folio_id AS "folioId", f.number AS "folioNumber",
                   r.receipt_number AS "receiptNumber", r.result_code AS "resultCode", r.result_desc AS "resultDesc", r.note,
                   coalesce(r.pos_payment_id, r.folio_payment_id) AS "paymentId", r.requested_at AS "requestedAt",
-                  u.display_name AS "requestedBy", r.callback_at AS "callbackAt", r.finished_at AS "finishedAt"
-             FROM mpesa_stk_requests r JOIN users u ON u.id = r.requested_by
+                  u.display_name AS "requestedBy", r.callback_at AS "callbackAt", r.finished_at AS "finishedAt",
+                  t.name AS "tillName", r.shortcode, r.party_b AS "partyB"
+             FROM mpesa_stk_requests r JOIN users u ON u.id = r.requested_by LEFT JOIN mpesa_tills t ON t.id = r.till_id
              LEFT JOIN pos_checks c ON c.id = r.check_id LEFT JOIN folios f ON f.id = r.folio_id
             WHERE r.property_id = $1 AND ($2::uuid IS NULL OR r.id = $2) AND ($3::uuid IS NULL OR r.check_id = $3)
               AND ($4::uuid IS NULL OR r.folio_id = $4) AND ($5::text IS NULL OR r.status = $5)
