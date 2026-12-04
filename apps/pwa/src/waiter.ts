@@ -94,7 +94,18 @@ interface Check {
   payments: Array<{ id: string; tender: string; amount: string; status: string; reference: string | null }>;
   roomCharge?: { amount: string; stayNumber: string; folioNumber: string; moves?: number } | null;
   customer?: CheckCustomer | null;
+  /** M-PESA prompts still open on the bill (INT-01). */
+  mpesaPrompts?: MpesaPrompt[];
   offline?: boolean;
+}
+interface MpesaPrompt {
+  id: string;
+  status: 'sending' | 'awaiting' | 'paid' | 'failed' | 'unapplied' | 'needs_review';
+  amount: string;
+  phone: string;
+  resultDesc: string | null;
+  receiptNumber?: string | null;
+  note?: string | null;
 }
 interface CheckCustomer {
   id: string | null;
@@ -556,6 +567,9 @@ export class WaiterApp {
             ${this.basket.length ? `<div><span>Not sent yet</span><span>KSh ${kes(basketTotal)}</span></div>` : ''}
             ${Number(c.totals.paid) || Number(c.totals.roomCharged) ? `<div><span>Paid / charged</span><span>KSh ${kes(addMoney(c.totals.paid, c.totals.roomCharged))}</span></div>` : ''}
             ${Number(c.totals.pending) ? `<div><span>Pending payment</span><span>KSh ${kes(c.totals.pending)}</span></div>` : ''}
+            ${(c.mpesaPrompts ?? [])
+              .map((p) => `<div class="mpesa-wait"><span>${p.status === 'needs_review' ? 'M-PESA: needs a manager to check' : `M-PESA prompt to ${esc(p.phone)}`}</span><span>KSh ${kes(p.amount)} <button type="button" class="link" data-stk="${p.id}">Check</button></span></div>`)
+              .join('')}
             <div class="due"><span>${Number(c.totals.paid) || Number(c.totals.roomCharged) ? 'Balance' : 'Total'}</span><strong>KSh ${kes(due)}</strong></div>
           </div>
           ${open
@@ -641,6 +655,7 @@ export class WaiterApp {
         });
     };
     on('[data-tender]', (el) => guarded(el, () => this.pay(el.dataset.tender)));
+    on('[data-stk]', (el) => guarded(el, () => this.waitForPrompt(el.dataset.stk!)));
     const act = (name: string, fn: () => Promise<unknown>) => on(`[data-act=${name}]`, (el) => guarded(el, fn));
     act('send', () => this.submitBasket(true));
     act('hold', () => this.submitBasket(false));
@@ -841,6 +856,7 @@ export class WaiterApp {
     if (!(await this.customerBeforeSettling())) return;
     const c = this.check!;
     const due = c.totals.balance;
+    const stk = await this.mpesaEnabled();
     const res = await modal(
       `Pay ${c.number}`,
       `<p class="big-number">KSh ${kes(due)} due</p>
@@ -850,22 +866,38 @@ export class WaiterApp {
            .join('')}</select></label>
        <label>Amount<input name="amount" inputmode="decimal" required value="${esc(amount ?? due)}" pattern="\\d+(\\.\\d{1,2})?"></label>
        <label data-for="cash">Cash received<input name="tendered" inputmode="decimal" pattern="\\d+(\\.\\d{1,2})?" placeholder="for change"></label>
+       ${stk ? `<fieldset data-for="stk" class="choice"><legend>M-PESA</legend>
+         <label><input type="radio" name="how" value="prompt" checked> Send a prompt to the guest's phone</label>
+         <label><input type="radio" name="how" value="code"> Guest already paid: type the M-PESA code</label></fieldset>
+       <label data-for="phone">Guest's phone<input name="phone" inputmode="tel" autocomplete="off" placeholder="0712 345 678" value="${esc(c.customer?.phone ?? '')}"></label>` : ''}
        <label data-for="ref">Reference (M-PESA code, card approval)<input name="reference" maxlength="60" autocomplete="off"></label>
        <p class="muted">Pay part now and the rest with another tender to split by amount.</p>`,
       {
         submit: 'Take payment',
         onMount: (f) => {
           const sel = f.querySelector<HTMLSelectElement>('[name=tender]')!;
+          const show = (k: string, on: boolean) => {
+            const el = f.querySelector<HTMLElement>(`[data-for=${k}]`);
+            if (el) el.hidden = !on;
+          };
           const sync = () => {
-            f.querySelector<HTMLElement>('[data-for=cash]')!.hidden = sel.value !== 'cash';
-            f.querySelector<HTMLElement>('[data-for=ref]')!.hidden = sel.value === 'cash';
+            const prompt = stk && sel.value === 'mpesa' && f.querySelector<HTMLInputElement>('[name=how][value=prompt]')?.checked;
+            show('cash', sel.value === 'cash');
+            show('stk', stk && sel.value === 'mpesa');
+            show('phone', !!prompt);
+            show('ref', sel.value !== 'cash' && !prompt);
+            const amount = f.querySelector<HTMLInputElement>('[name=amount]')!;
+            // M-PESA prompts take whole shillings.
+            if (prompt && /\.\d*[1-9]/.test(amount.value)) amount.value = String(Math.floor(Number(amount.value)));
           };
           sel.addEventListener('change', sync);
+          f.querySelectorAll('[name=how]').forEach((r) => r.addEventListener('change', sync));
           sync();
         },
       },
     );
     if (!res) return;
+    if (stk && res.tender === 'mpesa' && res.how === 'prompt') return this.sendPrompt(res.phone ?? '', res.amount);
     const tender = { tender: res.tender, amount: res.amount, tendered: res.tender === 'cash' && res.tendered ? res.tendered : null, reference: res.tender === 'cash' ? null : res.reference || null };
     try {
       const out = await api.post<Check & { change: string }>(`${this.pos}/checks/${c.id}/payments`, { tenders: [tender] });
@@ -878,6 +910,89 @@ export class WaiterApp {
       }
       throw err;
     }
+    this.renderCheck();
+  }
+
+  // ---------------------------------------------------------------------------
+  // M-PESA Express prompts (INT-01)
+  // ---------------------------------------------------------------------------
+  private stkEnabled: boolean | null = null;
+
+  private async mpesaEnabled(): Promise<boolean> {
+    if (this.stkEnabled === null) {
+      try {
+        this.stkEnabled = (await api.get<{ enabled: boolean }>(`/properties/${this.property}/mpesa/status`)).enabled;
+      } catch {
+        return false; // offline or not allowed: fall back to typing the code
+      }
+    }
+    return this.stkEnabled;
+  }
+
+  private async sendPrompt(phone: string, amount: string) {
+    const c = this.check!;
+    const p = await api.post<MpesaPrompt>(`/properties/${this.property}/mpesa/checks/${c.id}/prompt`, { phone, amount }, newKey('stk'));
+    if (p.status === 'failed') {
+      toast(p.resultDesc ?? 'Safaricom did not send the prompt', 'error');
+      return;
+    }
+    await this.waitForPrompt(p.id);
+  }
+
+  /**
+   * Shows the prompt's progress until the guest pays, cancels or it times out.
+   * Closing the window does not cancel anything: the bill shows the prompt
+   * until Safaricom answers, and it is recorded when it does.
+   */
+  private async waitForPrompt(id: string) {
+    const path = `/properties/${this.property}/mpesa/prompts/${id}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let last: MpesaPrompt | null = null;
+    const describe = (p: MpesaPrompt) =>
+      p.status === 'paid'
+        ? `<p class="big-number ok">Paid ✓</p><p>M-PESA ${esc(p.receiptNumber ?? '')}, KSh ${kes(p.amount)}</p>`
+        : p.status === 'failed'
+          ? `<p class="big-number">Not paid</p><p>${esc(p.resultDesc ?? '')}</p>`
+          : p.status === 'unapplied'
+            ? `<p class="big-number">Paid, not applied</p><p>${esc(p.note ?? '')}</p><p class="muted">Ask a manager to refund or record it.</p>`
+            : p.status === 'needs_review'
+              ? `<p class="big-number">Needs checking</p><p>${esc(p.resultDesc ?? p.note ?? '')}</p><p class="muted">A manager checks the M-PESA statement and settles it.</p>`
+              : `<p class="big-number">Waiting for the guest…</p><p>KSh ${kes(p.amount)} prompt sent to ${esc(p.phone)}. Ask the guest to enter their M-PESA PIN.</p>`;
+    await modal('M-PESA prompt', '<div data-stk-status><p>Checking…</p></div>', {
+      submit: '',
+      onMount: (f) => {
+        const box = f.querySelector<HTMLElement>('[data-stk-status]')!;
+        const cancel = f.querySelector<HTMLButtonElement>('[data-cancel]')!;
+        cancel.textContent = 'Close';
+        const started = Date.now();
+        let asked = started;
+        const tick = async () => {
+          if (!f.isConnected) return;
+          try {
+            last = await api.get<MpesaPrompt>(path);
+            box.innerHTML = describe(last);
+            // Ask Safaricom directly once the guest has had time to answer.
+            if (last.status === 'awaiting' && Date.now() - asked > 25_000) {
+              asked = Date.now();
+              last = await api.post<MpesaPrompt>(`${path}/recheck`, {});
+              box.innerHTML = describe(last);
+            }
+          } catch (err) {
+            if (!(err instanceof OfflineError)) throw err;
+          }
+          if (last && last.status !== 'awaiting' && last.status !== 'sending') {
+            if (last.status === 'paid') setTimeout(() => cancel.click(), 1_500);
+            return;
+          }
+          timer = setTimeout(() => void tick(), 3_000);
+        };
+        void tick();
+      },
+    });
+    if (timer) clearTimeout(timer);
+    this.check = await api.get<Check>(`${this.pos}/checks/${this.check!.id}`);
+    const done = last as MpesaPrompt | null;
+    if (done?.status === 'paid') toast(this.check.status === 'closed' ? 'M-PESA received. Bill closed' : `M-PESA received. ${kes(this.check.totals.balance)} still due`, 'ok');
     this.renderCheck();
   }
 

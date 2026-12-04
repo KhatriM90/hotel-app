@@ -19,6 +19,6 @@ import { PosShiftsService } from './shifts.service';
   imports: [FrontOfficeModule, IntegrationModule],
   controllers: [PosController, PosStationsController, PosCashController, PosAdminController, PosMenuController, PosDevicesController, PosPrintingController, PosBridgeController],
   providers: [PosReportsService, PosDaysService, PosMenuService, PosChecksService, PosSettlementService, PosShiftsService, PosSettingsService, PosBillPrintsService, PosDevicesService, PosPrintingService, PosCustomersService],
-  exports: [PosReportsService, PosDaysService],
+  exports: [PosReportsService, PosDaysService, PosSettlementService],
 })
 export class PosModule {}

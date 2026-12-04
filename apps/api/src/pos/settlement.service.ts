@@ -114,9 +114,15 @@ export class PosSettlementService {
       const check = await this.checks.lock(q, propertyId, checkId);
       await this.checks.sendDrafts(q, check); // paying finalises the order
       const t = await this.totals(q, check.id);
-      let remaining = Money.of(t.balance).subtract(t.pending);
+      const prompted = await this.livePrompts(q, check.id);
+      let remaining = Money.of(t.balance).subtract(t.pending).subtract(prompted);
       if (remaining.compare(0) <= 0) {
-        throw conflict(Money.of(t.pending).isZero() ? `Nothing is due on ${check.number}` : `The rest of ${check.number} is awaiting a pending payment`, 'nothing_due');
+        throw conflict(
+          !Money.of(prompted).isZero()
+            ? `The rest of ${check.number} is waiting for the guest to approve an M-PESA prompt`
+            : Money.of(t.pending).isZero() ? `Nothing is due on ${check.number}` : `The rest of ${check.number} is awaiting a pending payment`,
+          'nothing_due',
+        );
       }
       const shiftId = await this.needOpenShift(q, propertyId, check.businessDate);
       let change = Money.zero();
@@ -150,6 +156,53 @@ export class PosSettlementService {
       await this.closeIfSettled(q, check);
       return { ...(await this.checks.view(q, propertyId, check.id)), change: change.toString() };
     });
+  }
+
+  /** Shillings asked for by M-PESA prompts still waiting for the guest (INT-01): held back from other tenders. */
+  async livePrompts(q: Queryable, checkId: string): Promise<string> {
+    const { rows } = await q.query<{ amount: string }>(
+      `SELECT coalesce(sum(amount), 0)::numeric(18,2)::text AS amount FROM mpesa_stk_requests WHERE check_id = $1 AND status IN ('sending', 'awaiting')`,
+      [checkId],
+    );
+    return rows[0].amount;
+  }
+
+  /**
+   * What a new M-PESA prompt may ask for on this check: the balance less pending
+   * payments and other live prompts. Throws if the check cannot be paid now.
+   */
+  async promptable(q: Queryable, propertyId: string, checkId: string): Promise<{ check: LockedCheck; due: string }> {
+    const check = await this.checks.lock(q, propertyId, checkId);
+    await this.needOpenShift(q, propertyId, check.businessDate);
+    const t = await this.totals(q, check.id);
+    const due = Money.of(t.balance).subtract(t.pending).subtract(await this.livePrompts(q, check.id));
+    if (due.compare(0) <= 0) throw conflict(`Nothing more can be asked for on ${check.number}`, 'nothing_due');
+    return { check, due: due.toString() };
+  }
+
+  /**
+   * Records an M-PESA payment that Safaricom confirmed (STK push, INT-01) as a
+   * confirmed tender on the check, then closes the check if it is settled and
+   * sends it to SAP like any other payment. Runs as the staff member who sent
+   * the prompt. Returns null, recording nothing, when the check can no longer
+   * take the money (closed, or paid another way meanwhile): the caller marks
+   * the prompt "unapplied" for a refund or a manual move.
+   */
+  async applyProviderPayment(q: Queryable, propertyId: string, checkId: string, amount: string, reference: string): Promise<string | null> {
+    const check = await this.checks.lock(q, propertyId, checkId, false);
+    if (check.status !== 'open') return null;
+    const t = await this.totals(q, check.id);
+    // This prompt's own amount is no longer "live" once it is being applied.
+    const room = Money.of(t.balance).subtract(t.pending);
+    if (Money.of(amount).compare(room) > 0) return null;
+    const { rows } = await q.query<{ id: string }>(
+      `INSERT INTO pos_payments (property_id, check_id, shift_id, tender, amount, reference, status, business_date, received_by, confirmed_by, confirmed_at)
+       VALUES ($1, $2, NULL, 'mpesa', $3, $4, 'confirmed', $5, $6, $6, now()) RETURNING id`,
+      [propertyId, check.id, Money.of(amount).toString(), reference, check.businessDate, actorId()],
+    );
+    await event(q, propertyId, check.id, 'paid', { tenders: [{ tender: 'mpesa', amount, status: 'confirmed', via: 'stk_push', reference }] });
+    await this.closeIfSettled(q, check);
+    return rows[0].id;
   }
 
   /** Confirms or fails a pending (e.g. M-PESA) payment; the check closes once nothing is pending (AT-15). */

@@ -4,6 +4,8 @@ const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((v) => v === 'true' || v === '1');
 
+const blank = (v: unknown) => (v === '' ? undefined : v);
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -34,6 +36,28 @@ const schema = z.object({
   MAIL_FROM: z.preprocess((v) => (v === '' ? undefined : v), z.string().default('YeaStay Reservations <reservations@yeastay.local>')),
   /** Turns the background email sender off (tests send by calling it directly). */
   EMAIL_SENDER_ENABLED: bool.default('true'),
+
+  /**
+   * M-PESA Express / STK push through Safaricom Daraja (INT-01). Prompts are
+   * switched on only when the consumer key, secret, passkey and callback
+   * address are all set. Sandbox defaults: shortcode 174379, paybill.
+   */
+  MPESA_ENV: z.preprocess(blank, z.enum(['sandbox', 'production']).default('sandbox')),
+  MPESA_BASE_URL: z.preprocess(blank, z.string().url().optional()),
+  MPESA_CONSUMER_KEY: z.preprocess(blank, z.string().min(8).optional()),
+  MPESA_CONSUMER_SECRET: z.preprocess(blank, z.string().min(8).optional()),
+  MPESA_PASSKEY: z.preprocess(blank, z.string().min(8).optional()),
+  MPESA_SHORTCODE: z.preprocess(blank, z.string().regex(/^\d{5,7}$/).default('174379')),
+  /** CustomerPayBillOnline (paybill) or CustomerBuyGoodsOnline (till). */
+  MPESA_TRANSACTION_TYPE: z.preprocess(blank, z.enum(['CustomerPayBillOnline', 'CustomerBuyGoodsOnline']).default('CustomerPayBillOnline')),
+  /** Receiving party: the till number for Buy Goods; defaults to the shortcode. */
+  MPESA_PARTY_B: z.preprocess(blank, z.string().regex(/^\d{5,8}$/).optional()),
+  /** Public HTTPS address of this stack, e.g. https://yeastay-test.duckdns.org (callbacks land on it). */
+  MPESA_CALLBACK_BASE_URL: z.preprocess(blank, z.string().url().optional()),
+  /** Secret part of the callback path; Daraja does not sign callbacks. */
+  MPESA_CALLBACK_TOKEN: z.preprocess(blank, z.string().regex(/^[A-Za-z0-9_-]{24,128}$/).optional()),
+  /** Background check of prompts whose callback never came (tests call it directly). */
+  MPESA_SWEEP_ENABLED: bool.default('true'),
 });
 
 export type AppConfig = z.infer<typeof schema>;

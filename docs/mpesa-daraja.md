@@ -1,0 +1,57 @@
+# M-PESA Express (Daraja STK push) — INT-01
+
+Staff send a payment prompt to the guest's phone; the guest enters their M-PESA
+PIN; the payment appears on the bill or folio by itself.
+
+## Where it is
+
+| Screen | How |
+| --- | --- |
+| Waiter / cashier tablet (`/pwa/`) | Pay → tender **M-PESA** → "Send a prompt to the guest's phone" → phone number. A window follows the prompt; the bill shows "M-PESA prompt to 2547****4149 · Check" until Safaricom answers. "Guest already paid: type the M-PESA code" is the old manual way and still works. |
+| Reception folio (back office) | **M-PESA prompt** button next to Take payment (deposits before arrival too). |
+| Back office → **M-PESA prompts** | Every prompt. Managers settle "Needs checking" ones against the M-PESA statement. |
+
+## How a prompt is handled
+
+1. The bill/folio is checked and a prompt row saved (`mpesa_stk_requests`, migration 0028). One live prompt per bill; the client's `Idempotency-Key` is unique, so a retried tap never prompts twice. Whole shillings only, never more than is due; the amount is held back from other tenders while the prompt waits.
+2. Safaricom is asked to prompt the phone (`/mpesa/stkpush/v1/processrequest`). A refusal (bad number, wrong keys) fails the prompt at once.
+3. Safaricom calls `https://<site>/api/integrations/mpesa/stk-callback/<MPESA_CALLBACK_TOKEN>`. The callback is stored, but **not trusted**: the API asks Safaricom (`/mpesa/stkpushquery/v1/query`) how the prompt ended.
+4. Verified success, with the receipt number from the callback and the amount asked for → **one** confirmed M-PESA payment whose reference is the receipt number. POS bills close and go to SAP (invoice + MPESA incoming payment) exactly like a typed M-PESA code; folios get a receipt. Resent callbacks are ignored; the unique reference indexes stop the same code being used twice.
+5. Cancelled (1032), timed out (1037), wrong PIN (2001), no funds (1) → "Not paid", nothing recorded; the bill is free for another try.
+6. A sweep every 15 s queries prompts whose callback is late. Paid but no receipt after 2 minutes, wrong amount, a receipt already used, or no answer after 5 minutes → **Needs checking**. Money for a bill that was voided or settled meanwhile → **Paid, not applied** (refund or record by hand).
+
+## Settings (per stack, `deploy/env/<stack>.env`)
+
+| Variable | Sandbox | Production |
+| --- | --- | --- |
+| `MPESA_ENV` | `sandbox` | `production` |
+| `MPESA_CONSUMER_KEY` / `MPESA_CONSUMER_SECRET` | from your app at developer.safaricom.co.ke → My Apps | from the production app after Go Live |
+| `MPESA_PASSKEY` | leave empty (public sandbox passkey is built in) | Lipa na M-PESA Online passkey Safaricom emails after Go Live |
+| `MPESA_SHORTCODE` | leave empty (`174379`) | the paybill or the till's **store number** (head office) |
+| `MPESA_TRANSACTION_TYPE` | leave empty (paybill) | `CustomerPayBillOnline` or `CustomerBuyGoodsOnline` (till) |
+| `MPESA_PARTY_B` | leave empty | the till number for Buy Goods; empty for paybill |
+| `MPESA_CALLBACK_BASE_URL` | `https://yeastay-test.duckdns.org` | the live site's address |
+| `MPESA_CALLBACK_TOKEN` | `openssl rand -hex 24` | a different `openssl rand -hex 24` |
+
+Prompts stay switched off until the key, secret, callback URL and token are set. The callback must be public HTTPS; the DuckDNS name follows the EC2's changing IP, so it keeps working after restarts.
+
+## Testing on the sandbox
+
+1. Put the sandbox key and secret plus a callback token in `deploy/env/test.env`, then rebuild and restart the test API (`docker compose -p hotel-test --env-file deploy/env/test.env -f deploy/compose.stack.yaml up -d --build api`). Migration 0028 runs on start.
+2. On a tablet at K1, open a small bill (e.g. a soda), Pay → M-PESA → Send a prompt, using a real Safaricom number. Sandbox prompts reach real Safaricom phones; no real money moves.
+3. Enter the PIN on the phone. Within seconds the tablet shows **Paid ✓**, the bill closes, and SAP postings show the invoice and the MPESA receipt.
+4. Try Cancel on the phone and letting it time out: the tablet shows "Not paid" and nothing is recorded.
+5. Back office → M-PESA prompts shows them all (marked "sandbox").
+
+The sandbox sometimes answers status queries slowly or with "being processed"; the sweep keeps asking for 5 minutes before handing over to a person.
+
+## Automated tests
+
+`apps/api/test/mpesa.e2e-spec.ts` runs the whole flow against a fake Daraja server (success, repeated callback, cancel, callback not trusted until the query agrees, refused prompt, whole shillings and overpayment, split with cash, voided bill → unapplied, wrong amount → review, missing callback → review, duplicate code, property isolation, folio deposit). `apps/api/src/payments/daraja.spec.ts` covers the helpers.
+
+## Not built yet
+
+- C2B paybill/till confirmations (guest pays without a prompt, matched by account number) and an unmatched-payments list.
+- One shortcode per property (today one per stack). Needed if each property has its own paybill/till.
+- Refunds through Daraja (B2C/reversal); refunds stay manual in the M-PESA portal.
+- SAP posting of folio payments (same as typed folio payments today).
