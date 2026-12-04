@@ -27,6 +27,7 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
   /** What the status query answers per CheckoutRequestID; default "still processing". */
   const queryAnswer = new Map<string, Record<string, unknown>>();
   let refuseNextPush = false;
+  const c2bCalls: Array<{ url: string; auth: string; body: Record<string, unknown> }> = [];
   const readBody = (req: IncomingMessage) =>
     new Promise<Record<string, unknown>>((resolve) => {
       let s = '';
@@ -108,6 +109,10 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
           ResponseDescription: 'Success. Request accepted for processing', CustomerMessage: 'Success. Request accepted for processing',
         });
       }
+      if (req.url === '/mpesa/c2b/v2/registerurl' || req.url === '/mpesa/c2b/v1/simulate') {
+        c2bCalls.push({ url: req.url, auth: String(req.headers.authorization), body });
+        return send(200, { OriginatorCoversationID: 'x', ResponseCode: '0', ResponseDescription: req.url.includes('register') ? 'Success' : 'Accept the service request successfully.' });
+      }
       if (req.url === '/mpesa/stkpushquery/v1/query') {
         const a = queryAnswer.get(String(body.CheckoutRequestID));
         return a ? send(200, { ResponseCode: '0', ...a }) : send(500, { requestId: 'r', errorCode: '500.001.1001', errorMessage: 'The transaction is being processed' });
@@ -165,7 +170,7 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
 
   it('says whether prompts are switched on', async () => {
     const res = await api('k1.waiter').get(`${K1}/mpesa/status`).expect(200);
-    expect(res.body).toEqual({ enabled: true, environment: 'sandbox' });
+    expect(res.body).toEqual({ enabled: true, environment: 'sandbox', c2b: false });
   });
 
   it('prompts the phone, then records the payment once after the callback is verified, closes the bill and queues SAP', async () => {
@@ -471,6 +476,143 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
       const check = await sodaCheck('1');
       const sent = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708374149' }).expect(200);
       expect(sent.body).toMatchObject({ tillName: 'Cocktail', shortcode: '174379', partyB: '174379', environment: 'sandbox' });
+    });
+  });
+
+  describe('payments made straight to a till (C2B): staff check the code the guest shows them', () => {
+    const confirm = (x: { code: string; amount: string; to: string; name?: string }, token = TOKEN) =>
+      request(http).post(`/api/integrations/c2b/${token}/confirmation`).send({
+        TransactionType: 'Buy Goods', TransID: x.code, TransTime: '20261204153012', TransAmount: x.amount, BusinessShortCode: x.to,
+        BillRefNumber: '', InvoiceNumber: '', OrgAccountBalance: '', ThirdPartyTransID: '', MSISDN: '254708374149', FirstName: x.name ?? 'JOHN',
+      });
+    let cocktail: string;
+    const c2bRows = async (code: string) => {
+      const o = await ownerClient();
+      try {
+        return (await o.query(
+          `SELECT c.amount::text AS amount, p.code AS property, t.name AS till FROM mpesa_c2b_payments c
+             LEFT JOIN properties p ON p.id = c.property_id LEFT JOIN mpesa_tills t ON t.id = c.till_id WHERE c.trans_id = $1`, [code])).rows;
+      } finally {
+        await o.end();
+      }
+    };
+
+    it('the group registers a till with Safaricom; then staff can check codes', async () => {
+      const list = await api('owner').get(`${K1}/mpesa/tills`).expect(200);
+      cocktail = list.body.tills.find((t: { name: string }) => t.name === 'Cocktail').id;
+      await api('k1.manager').post(`${K1}/mpesa/tills/${cocktail}/register`).expect(403);
+      const r = await api('owner').post(`${K1}/mpesa/tills/${cocktail}/register`).expect(200);
+      expect(r.body.tills.find((t: { id: string }) => t.id === cocktail).c2bRegisteredAt).toBeTruthy();
+      const call = c2bCalls.at(-1)!;
+      expect(call.url).toBe('/mpesa/c2b/v2/registerurl');
+      expect(call.body).toEqual({
+        ShortCode: '600200', ResponseType: 'Completed',
+        ConfirmationURL: `https://yeastay-test.example/api/integrations/c2b/${TOKEN}/confirmation`,
+        ValidationURL: `https://yeastay-test.example/api/integrations/c2b/${TOKEN}/validation`,
+      });
+      expect(String(call.body.ConfirmationURL).toLowerCase()).not.toContain('mpesa'); // Safaricom refuses such URLs
+      expect((await api('k1.waiter').get(`${K1}/mpesa/status`).expect(200)).body.c2b).toBe(true);
+      expect((await api('sw.reception').get('/api/properties/SW/mpesa/status').expect(200)).body.c2b).toBe(false);
+    });
+
+    it('Safaricom\'s confirmation is kept once, under the till that received it; forged ones are refused', async () => {
+      await request(http).post(`/api/integrations/c2b/${TOKEN}/validation`).send({}).expect(200, { ResultCode: '0', ResultDesc: 'Accepted' });
+      await confirm({ code: 'TLK1B2C3D4', amount: '1.00', to: '5000002' }, 'wrong-token-wrong-token-wrong').expect(404);
+      await confirm({ code: 'TLK1B2C3D4', amount: '1.00', to: '5000002' }).expect(200, { ResultCode: 0, ResultDesc: 'Accepted' });
+      await confirm({ code: 'TLK1B2C3D4', amount: '1.00', to: '5000002' }).expect(200);
+      await request(http).post(`/api/integrations/c2b/${TOKEN}/confirmation`).send({ hello: 'world' }).expect(200);
+      expect(await c2bRows('TLK1B2C3D4')).toEqual([{ amount: '1.00', property: 'K1', till: 'Cocktail' }]);
+    });
+
+    it('a waiter checks the code: amount and name when it came in, "not received" when it has not', async () => {
+      const no = await api('k1.waiter').get(`${K1}/mpesa/received/TLNOTHERE1`).expect(200);
+      expect(no.body.status).toBe('not_received');
+      await api('k1.waiter').get(`${K1}/mpesa/received/bad`).expect(400);
+      const yes = await api('k1.waiter').get(`${K1}/mpesa/received/tlk1b2c3d4`).expect(200);
+      expect(yes.body).toMatchObject({ code: 'TLK1B2C3D4', status: 'available', amount: '1.00', firstName: 'JOHN', tillName: 'Cocktail' });
+      const recent = await api('k1.waiter').get(`${K1}/mpesa/received?outletCode=K1-COCKTAIL`).expect(200);
+      expect(recent.body[0]).toMatchObject({ code: 'TLK1B2C3D4', amount: '1.00', thisOutlet: true, phone: '2547****4149' });
+      // Another property's staff cannot see it.
+      expect((await api('sw.reception').get('/api/properties/SW/mpesa/folio-received/TLK1B2C3D4').expect(200)).body.status).toBe('not_received');
+    });
+
+    it('applies it to the bill once: a confirmed M-PESA payment with that code, sent to SAP like any other', async () => {
+      const check = await sodaCheck('1');
+      const code = 'TLM1B2C3D4';
+      await confirm({ code, amount: check.totals.total, to: '5000002', name: 'MARY' }).expect(200);
+      await api('km.manager').post(`/api/properties/KM/mpesa/checks/${check.id}/claim`, { code }).expect(409); // the code is not KM's to see
+      const ok = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/claim`, { code: code.toLowerCase() }).expect(200);
+      expect(ok.body).toEqual({ code, status: 'applied' });
+      const after = (await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body;
+      expect(after.status).toBe('closed');
+      expect(after.payments).toEqual([expect.objectContaining({ tender: 'mpesa', reference: code, status: 'confirmed', amount: check.totals.total })]);
+
+      // The same code cannot pay a second bill, and says where it went.
+      const other = await sodaCheck('1');
+      const again = await api('k1.bartender').post(`${K1}/mpesa/checks/${other.id}/claim`, { code }).expect(409);
+      expect(again.body.error).toBe('code_used');
+      const look = (await api('k1.waiter').get(`${K1}/mpesa/received/${code}`).expect(200)).body;
+      expect(look).toMatchObject({ status: 'used', usedOn: check.number });
+      const recent = await api('k1.waiter').get(`${K1}/mpesa/received`).expect(200);
+      expect(recent.body.map((r: { code: string }) => r.code)).not.toContain(code);
+
+      const owner = await ownerClient();
+      try {
+        const { rows } = await owner.query(`SELECT payload FROM integration_outbox WHERE external_ref = $1`, [`${check.number}-PAY-MPESA`]);
+        expect(rows[0].payload).toMatchObject({ method: 'MPESA', transferSum: check.totals.total });
+      } finally {
+        await owner.end();
+      }
+    });
+
+    it('more than is due needs a manager; a code that has not come in cannot be applied', async () => {
+      const check = await sodaCheck('1');
+      await confirm({ code: 'TLN1B2C3D4', amount: '100000.00', to: '5000002' }).expect(200);
+      const over = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/claim`, { code: 'TLN1B2C3D4' }).expect(409);
+      expect(over.body.error).toBe('overpayment');
+      const none = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/claim`, { code: 'TLNOTHERE2' }).expect(409);
+      expect(none.body.error).toBe('not_received');
+      expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.payments).toEqual([]);
+      // Part of a bill: a smaller payment leaves the rest due.
+      await confirm({ code: 'TLP1B2C3D4', amount: '1.00', to: '5000002' }).expect(200);
+      await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/claim`, { code: 'TLP1B2C3D4' }).expect(200);
+      expect((await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body.status).toBe('open');
+    });
+
+    it('a code already recorded by a prompt shows as used when its confirmation also arrives', async () => {
+      await confirm({ code: 'TLA1B2C3D4', amount: '1.00', to: '600200' }).expect(200);
+      expect((await api('k1.waiter').get(`${K1}/mpesa/received/TLA1B2C3D4`).expect(200)).body.status).toBe('used');
+      expect((await api('k1.waiter').get(`${K1}/mpesa/received`).expect(200)).body.map((r: { code: string }) => r.code)).not.toContain('TLA1B2C3D4');
+    });
+
+    it('a payment to a number with no till here can be applied by reception to a folio, which then owns it', async () => {
+      await confirm({ code: 'TLQ1B2C3D4', amount: '2500.00', to: '777777' }).expect(200);
+      expect(await c2bRows('TLQ1B2C3D4')).toEqual([{ amount: '2500.00', property: null, till: null }]);
+      const today = (await api('owner').get('/api/properties/SW').expect(200)).body.currentBusinessDate;
+      const res = await api('sw.reception')
+        .post('/api/properties/SW/reservations', {
+          source: 'phone',
+          guest: { firstName: 'Till', lastName: 'Payer', phone: '+254708374149', nationality: 'KE', kraPin: 'A123456781Z' },
+          arrival: today, departure: addDays(today, 1), rooms: [{ roomTypeCode: 'STD', ratePlanCode: 'RACK', adults: 1 }],
+        })
+        .expect(201);
+      const folioId = res.body.stays[0].folioId as string;
+      await api('sw.reception').post(`/api/properties/SW/mpesa/folios/${folioId}/claim`, { code: 'TLQ1B2C3D4' }).expect(200);
+      expect(await c2bRows('TLQ1B2C3D4')).toEqual([{ amount: '2500.00', property: 'SW', till: null }]);
+      const folio = await api('sw.reception').get(`/api/properties/SW/folios/${folioId}`).expect(200);
+      expect(folio.body.payments).toEqual(expect.arrayContaining([expect.objectContaining({ tender: 'mpesa', reference: 'TLQ1B2C3D4', status: 'confirmed', amount: '2500.00' })]));
+      expect((await api('k1.waiter').get(`${K1}/mpesa/received/TLQ1B2C3D4`).expect(200)).body.status).toBe('not_received');
+      await api('sw.reception').post(`/api/properties/SW/mpesa/folios/${folioId}/claim`, { code: 'TLQ1B2C3D4' }).expect(409);
+    });
+
+    it('sandbox: the group can make Safaricom send a pretend direct payment to a till', async () => {
+      const r = await api('owner').post(`${K1}/mpesa/tills/${cocktail}/simulate`, { amount: '10.00', phone: '0708374149' }).expect(200);
+      expect(r.body.sent).toBe(true);
+      expect(c2bCalls.at(-1)).toMatchObject({
+        url: '/mpesa/c2b/v1/simulate',
+        body: { ShortCode: '600200', CommandID: 'CustomerBuyGoodsOnline', Amount: 10, Msisdn: '254708374149', BillRefNumber: 'YEASTAY' },
+      });
+      await api('k1.manager').post(`${K1}/mpesa/tills/${cocktail}/simulate`, { amount: '10.00', phone: '0708374149' }).expect(403);
     });
   });
 });

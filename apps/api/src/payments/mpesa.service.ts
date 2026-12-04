@@ -136,7 +136,7 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
   private readonly clients = new Map<string, DarajaClient>();
 
   /** The Daraja client for one store/business shortcode: its own keys from MPESA_STORES, else the server's. */
-  private daraja(shortcode: string): DarajaClient {
+  daraja(shortcode: string): DarajaClient {
     if (!this.enabled) this.off();
     let client = this.clients.get(shortcode);
     if (!client) {
@@ -195,8 +195,18 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** What the tablets and reception screens need to know. */
-  status() {
-    return { enabled: this.enabled, environment: this.config.MPESA_ENV };
+  async status(propertyId: string) {
+    const { rows } = await this.db.tx(
+      (q) => q.query('SELECT 1 FROM mpesa_tills WHERE property_id = $1 AND is_active AND c2b_registered_at IS NOT NULL LIMIT 1', [propertyId]),
+      { all: false, propertyIds: [propertyId] },
+    );
+    // c2b: payments made straight to this property's tills arrive, so staff check codes instead of typing them unchecked.
+    return { enabled: this.enabled, environment: this.config.MPESA_ENV, c2b: this.enabled && rows.length > 0 };
+  }
+
+  /** Public base address for Safaricom callbacks (secret path token included). */
+  callbackBase(): string {
+    return `${this.config.MPESA_CALLBACK_BASE_URL!.replace(/\/+$/, '')}/api/integrations`;
   }
 
   private callbackUrl(): string {
@@ -639,7 +649,8 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
   async tills(propertyId: string) {
     return this.db.tx(async (q) => {
       const { rows: tills } = await q.query(
-        `SELECT id, name, kind, shortcode, till_number AS "tillNumber", is_default AS "isDefault", is_active AS "isActive"
+        `SELECT id, name, kind, shortcode, till_number AS "tillNumber", is_default AS "isDefault", is_active AS "isActive",
+                c2b_registered_at AS "c2bRegisteredAt"
            FROM mpesa_tills WHERE property_id = $1 ORDER BY is_default DESC, name`,
         [propertyId],
       );

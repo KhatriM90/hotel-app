@@ -98,6 +98,22 @@ interface Check {
   mpesaPrompts?: MpesaPrompt[];
   offline?: boolean;
 }
+/** A payment made straight to a till (C2B), as the code check returns it. */
+interface TillPayment {
+  code: string;
+  status?: 'available' | 'used' | 'not_received';
+  amount?: string;
+  firstName?: string | null;
+  paidAt?: string;
+  tillName?: string | null;
+  usedOn?: string | null;
+  message?: string;
+  thisOutlet?: boolean;
+}
+
+/** A time of day, e.g. 16:27. */
+const clock = (t: string) => new Date(t).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
+
 const TENDER_LABEL: Record<string, string> = { cash: 'Cash', mpesa: 'M-PESA', card: 'Card', bank_transfer: 'Bank', other: 'Other' };
 
 interface MpesaPrompt {
@@ -865,6 +881,7 @@ export class WaiterApp {
     const c = this.check!;
     const due = c.totals.balance;
     const stk = await this.mpesaEnabled();
+    const c2b = stk && !!this.mpesaStatus?.c2b;
     const res = await modal(
       `Pay ${c.number}`,
       `<p class="big-number">KSh ${kes(due)} due</p>
@@ -876,9 +893,10 @@ export class WaiterApp {
        <label data-for="cash">Cash received<input name="tendered" inputmode="decimal" pattern="\\d+(\\.\\d{1,2})?" placeholder="for change"></label>
        ${stk ? `<fieldset data-for="stk" class="choice"><legend>M-PESA</legend>
          <label><input type="radio" name="how" value="prompt" checked> Send a prompt to the guest's phone</label>
-         <label><input type="radio" name="how" value="code"> Guest already paid: type the M-PESA code</label></fieldset>
+         <label><input type="radio" name="how" value="code"> ${c2b ? 'Guest paid to the till: check the M-PESA code' : 'Guest already paid: type the M-PESA code'}</label></fieldset>
        <label data-for="phone">Guest's phone<input name="phone" inputmode="tel" autocomplete="off" placeholder="0712 345 678" value="${esc(c.customer?.phone ?? '')}"></label>` : ''}
        <label data-for="ref">Reference (M-PESA code, card approval)<input name="reference" maxlength="60" autocomplete="off"></label>
+       ${c2b ? '<div data-for="recent" class="till-recent"><p class="muted">Loading payments to the till…</p></div>' : ''}
        <p class="muted">Pay part now and the rest with another tender to split by amount.</p>`,
       {
         submit: 'Take payment',
@@ -894,9 +912,33 @@ export class WaiterApp {
             show('stk', stk && sel.value === 'mpesa');
             show('phone', !!prompt);
             show('ref', sel.value !== 'cash' && !prompt);
+            const checking = c2b && sel.value === 'mpesa' && !prompt;
+            show('recent', checking);
+            if (checking) loadRecent();
             const amount = f.querySelector<HTMLInputElement>('[name=amount]')!;
             // M-PESA prompts take whole shillings.
             if (prompt && /\.\d*[1-9]/.test(amount.value)) amount.value = String(Math.floor(Number(amount.value)));
+          };
+          let loaded = false;
+          const loadRecent = () => {
+            if (loaded) return;
+            loaded = true;
+            const box = f.querySelector<HTMLElement>('[data-for=recent]')!;
+            this.tillPayments()
+              .then((rows) => {
+                box.innerHTML = rows.length
+                  ? `<p class="muted">Paid to the till, not on a bill yet (tap to use):</p>${rows
+                      .slice(0, 8)
+                      .map((r) => `<button type="button" class="chip" data-code="${esc(r.code)}">${esc(r.code)} · KSh ${kes(r.amount ?? '0')}${r.firstName ? ` · ${esc(r.firstName)}` : ''}${r.paidAt ? ` · ${esc(clock(r.paidAt))}` : ''}</button>`)
+                      .join('')}`
+                  : '<p class="muted">No payments to the till in the last 12 hours that are not on a bill yet.</p>';
+                box.querySelectorAll<HTMLButtonElement>('[data-code]').forEach((b) =>
+                  b.addEventListener('click', () => {
+                    f.querySelector<HTMLInputElement>('[name=reference]')!.value = b.dataset.code!;
+                  }),
+                );
+              })
+              .catch(() => (box.innerHTML = '<p class="muted">Could not load payments to the till. You can still type the code.</p>'));
           };
           sel.addEventListener('change', sync);
           f.querySelectorAll('[name=how]').forEach((r) => r.addEventListener('change', sync));
@@ -906,6 +948,7 @@ export class WaiterApp {
     );
     if (!res) return;
     if (stk && res.tender === 'mpesa' && res.how === 'prompt') return this.sendPrompt(res.phone ?? '', res.amount);
+    if (c2b && res.tender === 'mpesa') return this.applyTillCode(res.reference ?? '');
     const tender = { tender: res.tender, amount: res.amount, tendered: res.tender === 'cash' && res.tendered ? res.tendered : null, reference: res.tender === 'cash' ? null : res.reference || null };
     try {
       const out = await api.post<Check & { change: string }>(`${this.pos}/checks/${c.id}/payments`, { tenders: [tender] });
@@ -924,17 +967,69 @@ export class WaiterApp {
   // ---------------------------------------------------------------------------
   // M-PESA Express prompts (INT-01)
   // ---------------------------------------------------------------------------
-  private stkEnabled: boolean | null = null;
+  private mpesaStatus: { enabled: boolean; c2b?: boolean } | null = null;
 
   private async mpesaEnabled(): Promise<boolean> {
-    if (this.stkEnabled === null) {
+    if (this.mpesaStatus === null) {
       try {
-        this.stkEnabled = (await api.get<{ enabled: boolean }>(`/properties/${this.property}/mpesa/status`)).enabled;
+        this.mpesaStatus = await api.get<{ enabled: boolean; c2b?: boolean }>(`/properties/${this.property}/mpesa/status`);
       } catch {
         return false; // offline or not allowed: fall back to typing the code
       }
     }
-    return this.stkEnabled;
+    return this.mpesaStatus.enabled;
+  }
+
+  /** Recent payments straight to this property's tills that are on no bill yet; this outlet's till first. */
+  private tillPayments(): Promise<TillPayment[]> {
+    return api.get<TillPayment[]>(`/properties/${this.property}/mpesa/received?outletCode=${encodeURIComponent(this.outletCode)}`);
+  }
+
+  /**
+   * The guest paid the till and shows the SMS: check the code came in, show the
+   * amount and name so the waiter can compare, then put it on the bill once.
+   */
+  private async applyTillCode(raw: string) {
+    const c = this.check!;
+    const code = raw.replace(/\s+/g, '').toUpperCase();
+    if (!/^[A-Z0-9]{8,12}$/.test(code)) {
+      toast('Type the 10-character M-PESA code from the guest\'s SMS, e.g. UL47S4YH3T', 'error');
+      return;
+    }
+    const base = `/properties/${this.property}/mpesa`;
+    let look = await api.get<TillPayment>(`${base}/received/${encodeURIComponent(code)}`);
+    if (look.status === 'not_received') {
+      const again = await modal(
+        'Not received yet',
+        `<p class="big-number">${esc(code)}</p><p>${esc(look.message ?? '')}</p><p class="muted">Check the code letter by letter with the guest's SMS. Payments usually arrive within a minute.</p>`,
+        { submit: 'Check again' },
+      );
+      if (!again) return;
+      look = await api.get<TillPayment>(`${base}/received/${encodeURIComponent(code)}`);
+      if (look.status === 'not_received') {
+        toast(`${code} has still not come in. Do not release the bill yet`, 'error');
+        return;
+      }
+    }
+    if (look.status === 'used') {
+      toast(look.message ?? `${code} is already recorded`, 'error');
+      return;
+    }
+    const due = Number(c.totals.balance);
+    const amount = Number(look.amount);
+    const short = amount < due;
+    const ok = await modal(
+      'M-PESA received ✓',
+      `<p class="big-number ok">KSh ${kes(look.amount ?? '0')}</p>
+       <p><strong>${esc(code)}</strong>${look.firstName ? ` from ${esc(look.firstName)}` : ''}${look.paidAt ? ` at ${esc(clock(look.paidAt))}` : ''}${look.tillName ? ` · ${esc(look.tillName)}` : ''}</p>
+       <p>${short ? `KSh ${kes((due - amount).toFixed(2))} will still be due on ${esc(c.number)}.` : amount > due ? `More than the KSh ${kes(c.totals.balance)} due: a manager must handle this.` : `Pays ${esc(c.number)} in full.`}</p>`,
+      { submit: amount > due ? '' : `Put on ${c.number}` },
+    );
+    if (!ok) return;
+    await api.post(`${base}/checks/${c.id}/claim`, { code });
+    this.check = await api.get<Check>(`${this.pos}/checks/${c.id}`);
+    toast(this.check.status === 'closed' ? `M-PESA ${code} recorded. Bill closed` : `M-PESA ${code} recorded. ${kes(this.check.totals.balance)} still due`, 'ok');
+    this.renderCheck();
   }
 
   private promptWatch: ReturnType<typeof setTimeout> | undefined;
@@ -1440,6 +1535,7 @@ export class WaiterApp {
       staff?: Array<{ name: string; bills: number; total: string }>;
     }>(`${this.pos}/outlets/${this.outletCode}/my-sales`);
     const time = (t: string) => new Date(t).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
+    const till = (await this.mpesaEnabled()) && this.mpesaStatus?.c2b ? await this.tillPayments().catch(() => null) : null;
     const count = (n: number) => `${n} bill${n === 1 ? '' : 's'}`;
     const list = (rows: string[], empty: string) => (rows.length ? `<ul>${rows.map((x) => `<li>${x}</li>`).join('')}</ul>` : `<p class="muted">${empty}</p>`);
     await modal(
@@ -1448,6 +1544,7 @@ export class WaiterApp {
        <p><strong>${count(r.bills.length)} · KSh ${kes(r.total)}</strong></p>
        <h3>Items sold</h3>${list(r.items.map((i) => `${esc(String(i.quantity))} × ${esc(i.name)} · KSh ${kes(i.amount)}`), 'Nothing sold yet.')}
        <h3>Bills</h3>${list(r.bills.map((b) => `${esc(b.number)} · KSh ${kes(b.total)}${b.closedAt ? ` · ${esc(time(b.closedAt))}` : ''}${b.mpesaCodes ? ` · M-PESA ${esc(b.mpesaCodes)}` : ''}${sapLabel(b) ? ` · ${esc(sapLabel(b))}` : ''}`), 'No bills yet.')}
+       ${till ? `<h3>M-PESA paid to the till, not on a bill yet</h3>${list(till.map((t) => `${esc(t.code)} · KSh ${kes(t.amount ?? '0')}${t.firstName ? ` · ${esc(t.firstName)}` : ''}${t.paidAt ? ` · ${esc(time(t.paidAt))}` : ''}${t.tillName ? ` · ${esc(t.tillName)}` : ''}`), 'None in the last 12 hours.')}` : ''}
        ${r.staff ? `<h3>All staff, ${esc(r.businessDate ?? '')}</h3>${list(r.staff.map((s) => `${esc(s.name)} · ${count(s.bills)} · KSh ${kes(s.total)}`), 'No sales yet.')}` : ''}`,
       { submit: 'Close' },
     );

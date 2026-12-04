@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { addDays, Money } from '@hotel/shared';
 import { api, Outlet } from '../api';
 import { base, ErrorText, Field, kes, label, Modal, openPrintable, StatusBadge, useAction, useLoad, useSession } from '../ui';
-import { MpesaPromptModal, useMpesaEnabled } from './Mpesa';
+import { MpesaCodeModal, MpesaPromptModal, useMpesaStatus } from './Mpesa';
 import { CheckOutModal, TenderRows, toTenders } from './StayActions';
 
 /** Guest folio: charges with tax, payments, balance, documents and checkout (BIL-01, BIL-06, BIL-09, FD-08). */
@@ -205,13 +205,14 @@ function FailModal({ payment, onClose, onDone }: { payment: Payment; onClose: ()
   );
 }
 
-type Dialog = { kind: 'charge' } | { kind: 'pay' } | { kind: 'stk' } | { kind: 'checkout' } | { kind: 'reverse'; charge: Charge } | { kind: 'fail'; payment: Payment } | null;
+type Dialog = { kind: 'charge' } | { kind: 'pay' } | { kind: 'stk' } | { kind: 'code' } | { kind: 'checkout' } | { kind: 'reverse'; charge: Charge } | { kind: 'fail'; payment: Payment } | null;
 
 export function FolioPage({ id }: { id: string }) {
   const { property, go } = useSession();
   const { data: f, error, reload } = useLoad(() => api.get<Folio>(`${base(property.code)}/folios/${id}`), [property.code, id]);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const stk = useMpesaEnabled();
+  const mpesa = useMpesaStatus();
+  const stk = mpesa.enabled;
   const confirm = useAction();
   const reservation = useLoad(
     () => (f ? api.get<{ stays: Array<{ id: string; nights: Array<{ date: string; amount: string }> }> }>(`${base(property.code)}/reservations/${f.reservationId}`) : Promise.resolve(null)),
@@ -243,6 +244,7 @@ export function FolioPage({ id }: { id: string }) {
         {!closed && <button className="ys-btn ghost" onClick={() => setDialog({ kind: 'charge' })}>Post charge</button>}
         {!closed && <button className="ys-btn ghost" onClick={() => setDialog({ kind: 'pay' })}>Take payment</button>}
         {!closed && stk && <button className="ys-btn ghost" onClick={() => setDialog({ kind: 'stk' })}>M-PESA prompt</button>}
+        {!closed && mpesa.c2b && <button className="ys-btn ghost" onClick={() => setDialog({ kind: 'code' })}>Check M-PESA code</button>}
         {f.stayStatus === 'checked_in' && <button className="ys-btn" onClick={() => setDialog({ kind: 'checkout' })}>Check out</button>}
       </div>
       <p>
@@ -344,6 +346,7 @@ export function FolioPage({ id }: { id: string }) {
       {dialog?.kind === 'charge' && <PostChargeModal folio={f} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'pay' && <PaymentModal folio={f} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'stk' && <MpesaPromptModal folio={f} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.kind === 'code' && <MpesaCodeModal folio={f} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'reverse' && <ReverseModal folio={f} charge={dialog.charge} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'fail' && <FailModal payment={dialog.payment} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'checkout' && (

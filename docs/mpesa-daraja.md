@@ -32,6 +32,18 @@ K1 has three tills and each other property its own (4 Dec 2026). Back office →
 - On the **sandbox** every prompt goes to the test paybill 174379 (Safaricom has no test tills); the till it would use is still recorded. The first real till test is a small live payment.
 - In production, an outlet with no linked till and no default till cannot send prompts (unless `MPESA_SHORTCODE` is set server-wide).
 
+## Guest paid the till directly (C2B)
+
+Guests often pay the till without a prompt and show the waiter the SMS (4 Dec 2026). Safaricom sends a confirmation for every payment into a registered number; each is kept once, by its M-PESA code (`mpesa_c2b_payments`, migration 0030).
+
+- **Register** each till once: back office → M-PESA prompts → Tills → **Register with Safaricom** (owner, admin, group accounts). The addresses are `<MPESA_CALLBACK_BASE_URL>/api/integrations/c2b/<token>/confirmation` and `/validation` (Safaricom refuses addresses containing "mpesa"). Safe to repeat. In production, registering for a live store needs that store's Daraja app to have the C2B product.
+- Once a property has a registered till, the **waiter tablet** Pay → M-PESA offers *Guest paid to the till: check the M-PESA code*. It lists payments to the till in the last 12 hours that are on no bill (this outlet's till first; tap one to use it). The waiter types or taps the code and sees **amount, first name, time and till** before putting it on the bill. Not received yet → "Check again". Already used → which bill it went to. More than is due → a manager handles it.
+- **My sales** on the tablet also lists "M-PESA paid to the till, not on a bill yet".
+- Reception: the folio has **Check M-PESA code** for a guest who paid directly (deposit or balance).
+- The result is an ordinary confirmed M-PESA payment with the code as its reference, so receipts, reports and SAP work as before. A code already recorded by a prompt or typed by hand shows as used. One code pays one bill once.
+- A payment to a number that matches no till here is kept without a property and can be taken by the first property that applies it (audited as `mpesa.c2b_claim`).
+- On the sandbox, **Test payment** next to a registered till asks Safaricom to send a pretend direct payment.
+
 ## Settings (per stack, `deploy/env/<stack>.env`)
 
 | Variable | Sandbox | Production |
@@ -60,10 +72,10 @@ The sandbox sometimes answers status queries slowly or with "being processed"; t
 
 ## Automated tests
 
-`apps/api/test/mpesa.e2e-spec.ts` runs the whole flow against a fake Daraja server (success, repeated callback, cancel, matching callback recorded before the query agrees, wrong-amount callback left to the query, refused prompt, whole shillings and overpayment, split with cash, voided bill → unapplied, wrong amount → review, missing callback → review, duplicate code, property isolation, folio deposit). `apps/api/src/payments/daraja.spec.ts` covers the helpers.
+`apps/api/test/mpesa.e2e-spec.ts` runs the whole flow against a fake Daraja server (success, repeated callback, cancel, matching callback recorded before the query agrees, wrong-amount callback left to the query, refused prompt, whole shillings and overpayment, split with cash, voided bill → unapplied, wrong amount → review, missing callback → review, duplicate code, property isolation, folio deposit, and direct till payments: registration, confirmation stored once, code check, apply once, overpayment, code already used by a prompt, unassigned payment taken by a folio, sandbox test payment). `apps/api/src/payments/daraja.spec.ts` covers the helpers.
 
 ## Not built yet
 
-- C2B paybill/till confirmations (guest pays without a prompt, matched by account number) and an unmatched-payments list.
+- A manager's screen for direct payments nobody claimed (refund or move), and an overpayment path for a waiter.
 - Refunds through Daraja (B2C/reversal); refunds stay manual in the M-PESA portal.
 - SAP posting of folio payments (same as typed folio payments today).

@@ -33,10 +33,78 @@ const STATUS: Record<MpesaPrompt['status'], string> = {
   needs_review: 'Needs checking',
 };
 
-export function useMpesaEnabled(): boolean {
+export function useMpesaStatus(): { enabled: boolean; c2b: boolean } {
   const { property } = useSession();
-  const s = useLoad(() => api.get<{ enabled: boolean }>(`${base(property.code)}/mpesa/status`).catch(() => ({ enabled: false })), [property.code]);
-  return Boolean(s.data?.enabled);
+  const s = useLoad(
+    () => api.get<{ enabled: boolean; c2b?: boolean }>(`${base(property.code)}/mpesa/status`).catch(() => ({ enabled: false, c2b: false })),
+    [property.code],
+  );
+  return { enabled: Boolean(s.data?.enabled), c2b: Boolean(s.data?.c2b) };
+}
+
+export function useMpesaEnabled(): boolean {
+  return useMpesaStatus().enabled;
+}
+
+interface TillPayment {
+  code: string;
+  status: 'available' | 'used' | 'not_received';
+  amount?: string;
+  firstName?: string | null;
+  paidAt?: string;
+  tillName?: string | null;
+  usedOn?: string | null;
+  message?: string;
+}
+
+/**
+ * The guest paid the till or paybill directly and shows the SMS: check the
+ * code came in (amount, name, time), then put it on the folio once.
+ */
+export function MpesaCodeModal({ folio, onClose, onDone }: { folio: { id: string; number?: string }; onClose: () => void; onDone: () => void }) {
+  const { property } = useSession();
+  const [code, setCode] = useState('');
+  const [look, setLook] = useState<TillPayment | null>(null);
+  const check = useAction<TillPayment>();
+  const apply = useAction<unknown>();
+  const path = `${base(property.code)}/mpesa`;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = code.replace(/\s+/g, '').toUpperCase();
+    setLook((await check.run(() => api.get<TillPayment>(`${path}/folio-received/${encodeURIComponent(clean)}`))) ?? null);
+  }
+  async function claim() {
+    if (!look) return;
+    const ok = await apply.run(() => api.post(`${path}/folios/${folio.id}/claim`, { code: look.code }));
+    if (ok) onDone();
+  }
+  return (
+    <Modal title="Check an M-PESA code" onClose={onClose}>
+      <form className="ys-form" onSubmit={submit}>
+        <p className="ys-muted">For a guest who paid the till or paybill directly. Type the code from their SMS; the payment is recorded only if Safaricom has sent it to us, and each code only once.</p>
+        <Field label="M-PESA code"><input required autoFocus pattern="[A-Za-z0-9 ]{8,14}" placeholder="e.g. UL47S4YH3T" value={code} onChange={(e) => { setCode(e.target.value); setLook(null); }} /></Field>
+        <ErrorText error={check.error ?? apply.error} />
+        {look?.status === 'not_received' && <p>{look.message}</p>}
+        {look?.status === 'used' && <p>{look.message}</p>}
+        {look?.status === 'available' && (
+          <p>
+            <strong>Received ✓ {kes(look.amount ?? '0')}</strong> · {look.code}
+            {look.firstName && ` from ${look.firstName}`}
+            {look.paidAt && ` at ${new Date(look.paidAt).toLocaleString('en-KE')}`}
+            {look.tillName && ` · ${look.tillName}`}
+          </p>
+        )}
+        <div className="ys-actions">
+          <button type="button" className="ys-btn ghost" onClick={onClose}>Cancel</button>
+          {look?.status === 'available' ? (
+            <button type="button" className="ys-btn" disabled={apply.busy} onClick={() => void claim()}>Record {kes(look.amount ?? '0')} on the folio</button>
+          ) : (
+            <button className="ys-btn" disabled={check.busy}>{look ? 'Check again' : 'Check code'}</button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 /** Sends a prompt for a folio payment or deposit and follows it until Safaricom answers. */
@@ -210,6 +278,7 @@ interface Till {
   tillNumber: string | null;
   isDefault: boolean;
   isActive: boolean;
+  c2bRegisteredAt?: string | null;
 }
 interface TillsView {
   environment: string;
@@ -225,6 +294,20 @@ function TillsPage() {
   const [editing, setEditing] = useState<Till | 'new' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const v = view.data;
+  const [simulating, setSimulating] = useState<Till | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function register(t: Till) {
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post(`${base(property.code)}/mpesa/tills/${t.id}/register`, {});
+      view.reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function link(outletCode: string, tillId: string) {
     setError(null);
     try {
@@ -250,14 +333,23 @@ function TillsPage() {
       {v && (
         <>
           <table className="ys-table">
-            <thead><tr><th>Name</th><th>Type</th><th>Store / paybill number</th><th>Till number</th><th>Default</th><th>Active</th>{canEdit && <th />}</tr></thead>
+            <thead><tr><th>Name</th><th>Type</th><th>Store / paybill number</th><th>Till number</th><th>Default</th><th>Active</th><th>Direct payments</th>{canEdit && <th />}</tr></thead>
             <tbody>
-              {v.tills.length === 0 && <tr><td colSpan={7} className="ys-muted">No tills yet.</td></tr>}
+              {v.tills.length === 0 && <tr><td colSpan={8} className="ys-muted">No tills yet.</td></tr>}
               {v.tills.map((t) => (
                 <tr key={t.id}>
                   <td>{t.name}</td><td>{t.kind === 'till' ? 'Till (Buy Goods)' : 'Paybill'}</td><td>{t.shortcode}</td><td>{t.tillNumber ?? '—'}</td>
                   <td>{t.isDefault ? 'Yes' : ''}</td><td>{t.isActive ? 'Yes' : 'No'}</td>
-                  {canEdit && <td><button className="ys-btn ghost" onClick={() => setEditing(t)}>Edit</button></td>}
+                  <td>{t.c2bRegisteredAt ? `Coming in since ${new Date(t.c2bRegisteredAt).toLocaleDateString('en-KE')}` : <span className="ys-muted">Not registered</span>}</td>
+                  {canEdit && (
+                    <td>
+                      <button className="ys-btn ghost" onClick={() => setEditing(t)}>Edit</button>{' '}
+                      <button className="ys-btn ghost" disabled={busy} onClick={() => void register(t)} title="Ask Safaricom to send this number's payments here, so staff can check codes">
+                        {t.c2bRegisteredAt ? 'Register again' : 'Register with Safaricom'}
+                      </button>
+                      {v.environment === 'sandbox' && t.c2bRegisteredAt && <>{' '}<button className="ys-btn ghost" onClick={() => setSimulating(t)}>Test payment</button></>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -281,8 +373,43 @@ function TillsPage() {
           </table>
         </>
       )}
+      {simulating && <SimulateModal till={simulating} onClose={() => setSimulating(null)} />}
       {editing && <TillModal till={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); view.reload(); }} />}
     </>
+  );
+}
+
+/** Sandbox only: Safaricom sends a pretend payment straight to the till, which then shows up for staff to check. */
+function SimulateModal({ till, onClose }: { till: Till; onClose: () => void }) {
+  const { property } = useSession();
+  const [phone, setPhone] = useState('0708374149');
+  const [amount, setAmount] = useState('10');
+  const [sent, setSent] = useState(false);
+  const action = useAction<unknown>();
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await action.run(() => api.post(`${base(property.code)}/mpesa/tills/${till.id}/simulate`, { phone, amount: Number(amount).toFixed(2) }));
+    if (ok) setSent(true);
+  }
+  return (
+    <Modal title={`Test payment to ${till.name}`} onClose={onClose}>
+      <form className="ys-form" onSubmit={submit}>
+        {sent ? (
+          <p>Sent. In a few seconds it appears on the waiter tablet under <strong>My sales</strong> and in the M-PESA pay window, ready to check by its code.</p>
+        ) : (
+          <>
+            <p className="ys-muted">Sandbox only: Safaricom sends a pretend payment straight to {till.shortcode}, as if a guest paid the till without a prompt.</p>
+            <Field label="Phone"><input required inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
+            <Field label="Amount (KES)"><input required inputMode="numeric" pattern="\d+" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+          </>
+        )}
+        <ErrorText error={action.error} />
+        <div className="ys-actions">
+          <button type="button" className="ys-btn ghost" onClick={onClose}>{sent ? 'Close' : 'Cancel'}</button>
+          {!sent && <button className="ys-btn" disabled={action.busy}>Send test payment</button>}
+        </div>
+      </form>
+    </Modal>
   );
 }
 
