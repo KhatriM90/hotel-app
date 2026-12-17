@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { HOUSE_ACCOUNT_KINDS, KRA_PIN_PATTERN, POS_TENDERS, SERVICE_TYPES } from '@hotel/shared';
 import { z } from 'zod';
-import { CurrentProperty, PosBridgeOnly, PropertyScoped, RequirePermission } from '../auth/decorators';
+import { CurrentProperty, CurrentUser, PosBridgeOnly, PropertyScoped, RequirePermission } from '../auth/decorators';
 import { ZodPipe } from '../common/zod.pipe';
+import { AuthUser } from '../db/request-context';
 import { Amount, ApprovalInput, CurrentPropertyT, IsoDate, Quantity, Reason, Time } from '../frontoffice/common';
 import { FoliosService } from '../frontoffice/folios.service';
 import { Idempotent } from '../idempotency/idempotency';
@@ -184,6 +185,7 @@ const PosBridgeResult = z.object({
   outcome: z.enum(['printed', 'failed']),
   error: z.string().max(1000).nullish(),
 });
+const StaffPin = z.object({ pin: z.string().regex(/^\d{4,6}$/, 'A PIN is 4 to 6 digits') });
 const RegisterDevice = DeviceSettings.extend({ name: z.string().trim().min(2).max(60) });
 
 // ---------------------------------------------------------------------------
@@ -725,6 +727,19 @@ export class PosDevicesController {
   @RequirePermission('pos.device.manage')
   staff(@CurrentProperty() p: CurrentPropertyT) {
     return this.devices.staff(p.id);
+  }
+
+  /** Not idempotency-keyed: a stored request hash would give a short PIN away, and setting it twice is harmless. */
+  @Post('staff/:userId/set-pin')
+  @HttpCode(200)
+  @RequirePermission('pos.device.manage')
+  setPin(
+    @CurrentProperty() p: CurrentPropertyT,
+    @CurrentUser() user: AuthUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body(new ZodPipe(StaffPin)) b: Body<typeof StaffPin>,
+  ) {
+    return this.devices.setPin(p.id, userId, b.pin, user);
   }
 
   @Post('staff/:userId/clear-pin')

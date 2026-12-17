@@ -927,7 +927,36 @@ function DeviceRow({ d, onDone }: { d: Device; onDone: () => void }) {
   );
 }
 
+function SetPin({ person, onClose, onDone }: { person: StaffPin; onClose: () => void; onDone: () => void }) {
+  const { property } = useSession();
+  const action = useAction<unknown>();
+  const [pin, setPin] = useState('');
+  const [again, setAgain] = useState('');
+  const input = (value: string, set: (v: string) => void) => (
+    <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={value} onChange={(e) => set(e.target.value.replace(/\D/g, ''))} />
+  );
+  return (
+    <Modal title={`Set PIN · ${person.displayName}`} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!/^\d{4,6}$/.test(pin)) return action.setError('A PIN is 4 to 6 digits');
+          if (pin !== again) return action.setError('The two PINs differ');
+          void action.run(() => api.post(`${pos(property.code)}/staff/${person.id}/set-pin`, { pin })).then((r) => r && onDone());
+        }}
+      >
+        <p className="ys-muted">4 to 6 digits, not all the same and not a run like 1234. Tell only {person.displayName}: everything done under this PIN is recorded as theirs.</p>
+        <Field label="New PIN" required>{input(pin, setPin)}</Field>
+        <Field label="New PIN again" required>{input(again, setAgain)}</Field>
+        <ErrorText error={action.error} />
+        <button className="ys-btn" type="submit" disabled={action.busy}>Save PIN</button>
+      </form>
+    </Modal>
+  );
+}
+
 export function PosTabletsPage() {
+  const [setting, setSetting] = useState<StaffPin | null>(null);
   const { property } = useSession();
   const devices = useLoad(() => api.get<Device[]>(`${pos(property.code)}/devices`), [property.code]);
   const staff = useLoad(() => api.get<StaffPin[]>(`${pos(property.code)}/staff-pins`), [property.code]);
@@ -940,7 +969,7 @@ export function PosTabletsPage() {
       <p className="ys-muted">
         A manager registers a shared tablet from the tablet itself (YeaStay POS → Register this tablet). On a registered tablet staff sign in by tapping their name and entering
         their own PIN, and the tablet signs them out after the idle time below, and after every Send or finished payment if ticked. Everything is recorded under the person
-        signed in. Staff set their PIN on the tablet with "Set my PIN" after signing in with their password.
+        signed in. A manager sets each person's PIN below; staff can also change their own on the tablet with "Set my PIN".
       </p>
       <h2>Registered tablets</h2>
       <ErrorText error={devices.error} />
@@ -965,12 +994,13 @@ export function PosTabletsPage() {
                 {s.pinLockedUntil ? `Locked until ${when(s.pinLockedUntil)}` : s.pinSet ? `Set ${when(s.pinSetAt)}` : 'Not set'}
               </td>
               <td>
+                <button className="ys-btn small" disabled={action.busy} onClick={() => setSetting(s)}>{s.pinSet ? 'Change PIN' : 'Set PIN'}</button>{' '}
                 {s.pinSet && (
                   <button
                     className="ys-btn small ghost"
                     disabled={action.busy}
                     onClick={() => {
-                      if (window.confirm(`Clear ${s.displayName}'s PIN? They sign in with their password and set a new one.`)) {
+                      if (window.confirm(`Clear ${s.displayName}'s PIN? They cannot sign in with a PIN until a new one is set.`)) {
                         void action.run(({ key }) => api.post(`${pos(property.code)}/staff/${s.id}/clear-pin`, {}, key)).then((r) => r && staff.reload());
                       }
                     }}
@@ -983,6 +1013,7 @@ export function PosTabletsPage() {
           ))}
         </tbody>
       </table>
+      {setting && <SetPin person={setting} onClose={() => setSetting(null)} onDone={() => { setSetting(null); staff.reload(); }} />}
     </>
   );
 }

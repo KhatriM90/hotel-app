@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { deviceTokenHash, POS_TABLET_ROLES } from '../auth/auth.service';
+import { hashPin, pinProblem } from '../auth/password';
 import { DbService } from '../db/db.service';
 import { conflict } from '../frontoffice/common';
 import { actorId } from './common';
@@ -99,6 +100,34 @@ export class PosDevicesService {
       [propertyId, POS_TABLET_ROLES],
     );
     return rows;
+  }
+
+  /**
+   * A manager sets a PIN for a member of staff (K1, 17 Dec 2026). Another
+   * manager's PIN would give their sign-off rights, so only the owner, an admin
+   * or an area manager may set one; a manager may set their own.
+   */
+  async setPin(propertyId: string, userId: string, pin: string, by: { id: string; roles: readonly string[] }) {
+    const problem = pinProblem(pin);
+    if (problem) throw new BadRequestException({ statusCode: 400, error: 'pin_weak', message: problem });
+    const { rows: [target] } = await this.db.pool.query<{ roles: string[] }>(
+      `SELECT array_agg(r.role_code) AS roles FROM users u JOIN user_roles r ON r.user_id = u.id
+        WHERE u.id = $2 AND u.is_active AND EXISTS (SELECT 1 FROM user_property_access a WHERE a.user_id = u.id AND a.property_id = $1)
+        GROUP BY u.id`,
+      [propertyId, userId],
+    );
+    if (!target || !target.roles.some((r) => POS_TABLET_ROLES.includes(r))) throw new NotFoundException('User not found at this property');
+    const senior = by.roles.some((r) => ['owner', 'admin', 'area_manager'].includes(r));
+    const floorStaff = target.roles.every((r) => r !== 'manager' && POS_TABLET_ROLES.includes(r));
+    if (!floorStaff && !senior && by.id !== userId) {
+      throw new ForbiddenException("Only the owner, an admin or an area manager can set another manager's PIN");
+    }
+    await this.db.pool.query(
+      'UPDATE users SET pos_pin_hash = $2, pos_pin_set_at = now(), pos_pin_failures = 0, pos_pin_locked_until = NULL WHERE id = $1',
+      [userId, await hashPin(pin)],
+    );
+    await this.audit.record({ action: 'auth.pin_set', entityType: 'user', entityId: userId, propertyId, newValues: { setByManager: by.id !== userId } });
+    return { id: userId, pinSet: true };
   }
 
   /** A manager clears a user's PIN (forgotten or shared); the user sets a new one after signing in with their password. */
