@@ -539,6 +539,8 @@ export class WaiterApp {
     const kind = { table: 'Dine-in', counter: 'Counter', takeaway: 'Takeaway', room_service: 'Room service' }[c.serviceType] ?? c.serviceType;
     const due = addMoney(c.totals.balance, basketTotal);
     const noPay = offline || this.basket.length > 0 || !Number(c.totals.balance);
+    // The group list scrolls on its own; keep its place when the screen is redrawn.
+    const groupScroll = this.root.querySelector('[data-cats]')?.scrollTop ?? 0;
     const cats = [{ code: 'ALL', name: 'All' }, { code: 'FAV', name: '★ Favourites' }, ...m.categories];
 
     this.screen(
@@ -551,10 +553,12 @@ export class WaiterApp {
             ${open ? '' : `<span class="chip">${esc(c.status)}</span>`}
           </div>
           <label class="search"><span aria-hidden="true">⌕</span><input type="search" data-search placeholder="Search item or code…" value="${esc(this.search)}" ${open ? '' : 'disabled'}></label>
-          <nav class="cats">
+          <div class="browse">
+          <nav class="cats" aria-label="Item groups" data-cats>
             ${cats.map((k) => `<button class="${this.category === k.code ? 'on' : ''} ${tileClass(k.code)}" data-cat="${esc(k.code)}">${esc(k.name)}</button>`).join('')}
           </nav>
           <div class="items" data-items>${this.itemsHtml()}</div>
+          </div>
         </section>
         <section class="order">
           <header><h2>Current order</h2><span>${esc(where)} / ${esc(c.number)}</span></header>
@@ -630,6 +634,7 @@ export class WaiterApp {
       </div>`,
     );
 
+    this.root.querySelector('[data-cats]')!.scrollTop = groupScroll;
     const on = (sel: string, fn: (el: HTMLElement) => void) => this.root.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
     on('[data-act=back]', () => {
       const finished = c.status !== 'open';
@@ -639,6 +644,9 @@ export class WaiterApp {
       this.category = el.dataset.cat!;
       this.search = '';
       this.renderCheck();
+      // Far down a long list, a new group starts from its first item.
+      const browse = this.root.querySelector('.browse')!;
+      if (browse.getBoundingClientRect().top < 0) browse.scrollIntoView({ block: 'start' });
     });
     const search = this.root.querySelector<HTMLInputElement>('[data-search]')!;
     search.addEventListener('input', () => {
