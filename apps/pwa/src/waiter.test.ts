@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenCounter, customerLine, evenShare, KRA_PIN, menuGroups, newlyReady, sapLabel, sentMessage, tileClass } from './waiter';
+import { canOpenCounter, customerLine, deviceId, evenShare, KRA_PIN, menuGroups, newlyReady, sapLabel, sentMessage, tileClass } from './waiter';
 
 describe('split evenly', () => {
   it('gives each person a share rounded down to the cent', () => {
@@ -29,6 +29,20 @@ describe('item groups', () => {
   });
   it('puts favourites first when there are any', () => {
     expect(menuGroups(cats, [{ categoryCode: 'BEER', isFavourite: true }])[0]).toEqual({ code: 'FAV', name: '★ Favourites', count: 1 });
+  });
+});
+
+describe('machine id on a bill', () => {
+  const ok = /^[A-Za-z0-9._:-]{4,80}$/; // what the API accepts
+  it('is the registered machine, or this browser when it is not registered', () => {
+    const registration = JSON.stringify({ id: 'd1', name: 'Guinness', token: 't' });
+    const m = new Map([['yeastay.pwa.device', registration]]);
+    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+    const own = deviceId(undefined, store);
+    expect(own).toMatch(ok);
+    expect(deviceId(undefined, store)).toBe(own);
+    expect(m.get('yeastay.pwa.device')).toBe(registration);
+    expect(deviceId('80235a98-68a9-4dc3-81ff-4065ef1bb348', store)).toBe('80235a98-68a9-4dc3-81ff-4065ef1bb348');
   });
 });
 

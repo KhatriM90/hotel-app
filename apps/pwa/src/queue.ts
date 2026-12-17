@@ -6,7 +6,7 @@
  * the server's idempotency record, so nothing is posted twice. Payments and
  * room charges are never queued: they need a live answer (OPS-04).
  */
-import { ApiError, OfflineError } from './api';
+import { ApiError, newKey, OfflineError } from './api';
 
 export interface QueuedAction {
   id: string;
@@ -32,6 +32,8 @@ type Store = Pick<Storage, 'getItem' | 'setItem'>;
 type Sender = (action: QueuedAction) => Promise<unknown>;
 
 const QUEUE_KEY = 'yeastay.pwa.queue';
+/** What the server accepts as a machine id. */
+const DEVICE_ID = /^[A-Za-z0-9._:-]{4,80}$/;
 
 export class OfflineQueue {
   private flushing: Promise<FlushResult> | null = null;
@@ -63,6 +65,23 @@ export class OfflineQueue {
   /** Drops a failed action the waiter has seen (the server refused it). */
   dismiss(id: string): void {
     this.save(this.list().filter((a) => a.id !== id));
+  }
+
+  /**
+   * Bills saved offline with a machine id the server cannot accept get the right
+   * one and are tried again. The server refused them before doing anything, so
+   * they take a new idempotency key.
+   */
+  repairDeviceIds(deviceId: string): void {
+    const items = this.list();
+    const bad = (a: QueuedAction) => {
+      const id = (a.body as { deviceId?: unknown } | null)?.deviceId;
+      return typeof id === 'string' && !DEVICE_ID.test(id);
+    };
+    if (!items.some(bad)) return;
+    this.save(
+      items.map((a) => (bad(a) ? { ...a, body: { ...(a.body as object), deviceId }, key: newKey('open'), error: undefined } : a)),
+    );
   }
 
   /**

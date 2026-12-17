@@ -303,6 +303,7 @@ export class WaiterApp {
 
   async flush(): Promise<void> {
     if (!this.queue.list().length) return;
+    this.queue.repairDeviceIds(deviceId());
     const res = await this.queue.flush((a) =>
       (a.token ? api.requestAs(a.token, 'POST', a.path, a.body, a.key) : api.request('POST', a.path, a.body, a.key)).catch((err) => {
         // Already sent by another device or a held order: nothing left to do.
@@ -1650,11 +1651,17 @@ function minPrice(rows: MenuRow[]): string {
   return rows.map((r) => r.price).sort((a, b) => Number(a) - Number(b))[0];
 }
 
-export function deviceId(): string {
-  let id = localStorage.getItem('yeastay.pwa.device');
+/**
+ * The machine a bill was opened on: the registered one, or this browser's own
+ * id. It has its own key: 'yeastay.pwa.device' holds the registration, and
+ * sending that instead made the server refuse every new bill (K1, 17 Dec 2026).
+ */
+export function deviceId(registered = api.device?.id, store: Pick<Storage, 'getItem' | 'setItem'> = localStorage): string {
+  if (registered) return registered;
+  let id = store.getItem('yeastay.pwa.browserId');
   if (!id) {
     id = `tab-${crypto.randomUUID().slice(0, 8)}`;
-    localStorage.setItem('yeastay.pwa.device', id);
+    store.setItem('yeastay.pwa.browserId', id);
   }
   return id;
 }
