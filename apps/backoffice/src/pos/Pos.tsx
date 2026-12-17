@@ -259,11 +259,13 @@ interface OutletSettings {
   stockPolicy: 'block' | 'warn';
   counterStaffOnly: boolean;
   autoOpenShift: boolean;
+  oneWaiterPerTable: boolean;
+  tableCount: number;
   liquorHours: Array<{ weekday: number; opensAt: string; closesAt: string }>;
   routes: { kitchen?: string; bar?: string };
 }
 interface Settings {
-  property: { code: string; name: string; timezone: string; businessDayCutoff: string; posDiscountFreePercent: string; currentBusinessDate: string };
+  property: { code: string; name: string; timezone: string; businessDayCutoff: string; posDiscountFreePercent: string; currentBusinessDate: string; posMpesaPrompts: boolean };
   outlets: OutletSettings[];
   stations: Array<{ code: string; name: string; kind: string; isActive: boolean }>;
 }
@@ -272,13 +274,14 @@ function PropertySettingsForm({ s, onDone }: { s: Settings; onDone: () => void }
   const { property } = useSession();
   const [cutoff, setCutoff] = useState(s.property.businessDayCutoff);
   const [free, setFree] = useState(s.property.posDiscountFreePercent);
+  const [prompts, setPrompts] = useState(s.property.posMpesaPrompts);
   const action = useAction();
   return (
     <form
       className="ys-card ys-section ys-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await action.run(() => api.put(`${pos(property.code)}/settings`, { businessDayCutoff: cutoff, posDiscountFreePercent: String(Number(free)) }))) onDone();
+        if (await action.run(() => api.put(`${pos(property.code)}/settings`, { businessDayCutoff: cutoff, posDiscountFreePercent: String(Number(free)), posMpesaPrompts: prompts }))) onDone();
       }}
     >
       <h2>Business day</h2>
@@ -288,6 +291,11 @@ function PropertySettingsForm({ s, onDone }: { s: Settings; onDone: () => void }
         </Field>
         <Field label="Discount without approval (%)" hint="Larger discounts need a manager; 100% is a comp and always needs one.">
           <input type="number" min={0} max={100} step="0.01" required value={free} onChange={(e) => setFree(e.target.value)} />
+        </Field>
+        <Field label="M-PESA prompts on the POS" hint="Off: staff type the code from the guest's SMS. Reception can still send prompts.">
+          <select value={prompts ? 'on' : 'off'} onChange={(e) => setPrompts(e.target.value === 'on')}>
+            <option value="on">On</option><option value="off">Off</option>
+          </select>
         </Field>
       </div>
       <ErrorText error={action.error} />
@@ -307,6 +315,8 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
     stockPolicy: o.stockPolicy,
     counterStaffOnly: o.counterStaffOnly,
     autoOpenShift: o.autoOpenShift,
+    oneWaiterPerTable: o.oneWaiterPerTable,
+    tableCount: '',
     kitchen: o.routes.kitchen ?? '',
     bar: o.routes.bar ?? '',
   });
@@ -327,6 +337,8 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
       stockPolicy: form.stockPolicy,
       counterStaffOnly: form.counterStaffOnly,
       autoOpenShift: form.autoOpenShift,
+      oneWaiterPerTable: form.oneWaiterPerTable,
+      ...(form.tableCount ? { tableCount: Number(form.tableCount) } : {}),
       routes: { kitchen: form.kitchen || null, bar: form.bar || null },
       ...(o.sellsAlcohol ? { liquorHours: hours.flatMap((h, i) => (h.on ? [{ weekday: i + 1, opensAt: h.opensAt, closesAt: h.closesAt }] : [])) } : {}),
     };
@@ -383,6 +395,14 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
             <select value={form.autoOpenShift ? 'auto' : 'hand'} onChange={(e) => set({ autoOpenShift: e.target.value === 'auto' })}>
               <option value="hand">By hand, with a float</option><option value="auto">By itself, with 0</option>
             </select>
+          </Field>
+          <Field label="Occupied tables" hint="Own waiter only: bar staff, cashiers and supervisors can still open the bill to take payment.">
+            <select value={form.oneWaiterPerTable ? 'own' : 'any'} onChange={(e) => set({ oneWaiterPerTable: e.target.value === 'own' })}>
+              <option value="any">Any waiter</option><option value="own">Only the waiter who opened the table</option>
+            </select>
+          </Field>
+          <Field label="Number the tables 1 to" hint={`Now ${o.tableCount} tables. Leave empty to keep them; a number replaces them with tables 1, 2, 3 and so on.`}>
+            <input type="number" min={1} max={200} value={form.tableCount} onChange={(e) => set({ tableCount: e.target.value })} />
           </Field>
         </div>
         {o.sellsAlcohol && (

@@ -35,7 +35,7 @@ interface ModifierGroup {
   options: Array<{ id: string; code: string; name: string; priceDelta: string }>;
 }
 interface Menu {
-  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean; autoOpenShift?: boolean };
+  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean; autoOpenShift?: boolean; oneWaiterPerTable?: boolean };
   localTime: string;
   liquorAllowedNow: boolean;
   categories: Array<{ code: string; name: string }>;
@@ -358,6 +358,16 @@ export class WaiterApp {
       if (this.check) return;
       sapFailed = closed.filter((c) => c.sapStatus === 'failed').map((c) => c.number);
     }
+    // Many numbered tables: show the occupied ones and pick a free number, not a wall of empty tables.
+    const pickByNumber = m.tables.length > 20;
+    const tableTile = (code: string, id: string, seats: number | null) => {
+      const open = byTable.get(code) ?? [];
+      return `<button class="table ${open.length ? 'busy' : ''} ${open.some((c) => c.readyLines) ? 'ready' : ''}" data-table="${esc(id)}" data-code="${esc(code)}">
+                  <strong>${esc(code)}</strong>
+                  <span>${open.length ? open.map((c) => `${esc(c.waiter)} · KSh ${kes(c.balance)}${c.offline ? ' ⏳' : ''}`).join('<br>') : `${seats} seats · free`}</span>
+                  ${open.some((c) => c.readyLines) ? '<i>Ready</i>' : ''}
+                </button>`;
+    };
     const label = (c: CheckSummary) => (c.tableCode ? `Table ${c.tableCode}` : c.tabName ?? (c.roomNumber ? `Room ${c.roomNumber}` : c.serviceType.replace('_', ' ')));
     const card = (c: CheckSummary) => `<li><button class="check-card ${c.readyLines ? 'ready' : ''}" data-open="${esc(c.id)}">
         <strong>${esc(label(c))}</strong><em>KSh ${kes(c.balance)}</em>
@@ -376,24 +386,18 @@ export class WaiterApp {
       ${pending.length ? `<div class="banner">${pending.length} action(s) waiting to be sent${pending.some((p) => p.error) ? ' · some were refused' : ''}</div>` : ''}
       ${sapFailed.length ? `<div class="banner">SAP did not accept ${esc(sapFailed.join(', '))}. See SAP postings in the back office.</div>` : ''}
       <div class="new-checks">
+        ${pickByNumber && m.outlet.serviceTypes.includes('table') ? '<button class="tile-btn t-go" data-act="opentable">＋ Open table</button>' : ''}
         ${counter && m.outlet.serviceTypes.includes('counter') ? '<button class="tile-btn t-go" data-new="counter">＋ Counter sale</button>' : ''}
         ${counter && m.outlet.serviceTypes.includes('table') ? '<button class="tile-btn t-tab" data-new="tab">＋ Bar tab</button>' : ''}
         ${m.outlet.serviceTypes.includes('takeaway') ? '<button class="tile-btn t-take" data-new="takeaway">＋ Takeaway</button>' : ''}
         ${m.outlet.serviceTypes.includes('room_service') ? '<button class="tile-btn t-room" data-new="room_service">＋ Room service</button>' : ''}
       </div>
       ${view === 'tables'
-        ? `<h2>Tables</h2>
+        ? `<h2>${pickByNumber ? 'Occupied tables' : 'Tables'}</h2>
           <div class="tables">
-            ${m.tables
-              .map((t) => {
-                const open = byTable.get(t.code) ?? [];
-                return `<button class="table ${open.length ? 'busy' : ''} ${open.some((c) => c.readyLines) ? 'ready' : ''}" data-table="${esc(t.id)}" data-code="${esc(t.code)}">
-                  <strong>${esc(t.code)}</strong>
-                  <span>${open.length ? open.map((c) => `${esc(c.waiter)} · KSh ${kes(c.balance)}${c.offline ? ' ⏳' : ''}`).join('<br>') : `${t.seats} seats · free`}</span>
-                  ${open.some((c) => c.readyLines) ? '<i>Ready</i>' : ''}
-                </button>`;
-              })
-              .join('') || '<p class="muted">No tables at this outlet.</p>'}
+            ${pickByNumber
+              ? [...byTable.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((code) => tableTile(code, '', null)).join('') || '<p class="muted">No table is open. Tap Open table to start one.</p>'
+              : m.tables.map((t) => tableTile(t.code, t.id, t.seats)).join('') || '<p class="muted">No tables at this outlet.</p>'}
           </div>
           <h2>Tabs, counter and room service</h2>
           <ul class="check-list">${others.map(card).join('') || '<li class="muted">No open tabs.</li>'}</ul>`
@@ -403,9 +407,13 @@ export class WaiterApp {
 
     this.root.querySelector('[data-act=paid]')!.addEventListener('click', () => void this.paidToday().catch(showError));
     this.root.querySelector('[data-act=refresh]')!.addEventListener('click', () => void this.flush().then(() => this.loadMenu()).then(() => this.showFloor(view)).catch(showError));
+    this.root.querySelector('[data-act=opentable]')?.addEventListener('click', () => void this.openByNumber(byTable).catch(showError));
     this.root.querySelectorAll<HTMLButtonElement>('[data-table]').forEach((b) =>
       b.addEventListener('click', () => {
         const open = byTable.get(b.dataset.code!) ?? [];
+        const me = api.session?.user;
+        const taken = open.find((c) => c.waiterId && c.waiterId !== me?.id);
+        if (taken && m.outlet.oneWaiterPerTable && !(me?.roles ?? []).some((r) => COUNTER_ROLES.includes(r))) return toast(`Table ${b.dataset.code} is served by ${taken.waiter}`, 'info');
         if (open.length === 1) void this.openExisting(open[0].id);
         else if (open.length > 1) void this.pickCheck(open);
         else void this.newCheck('table', b.dataset.table!);
@@ -450,6 +458,31 @@ export class WaiterApp {
     await go();
   }
 
+  /** Every table number as a button; numbers in use show who serves them. */
+  private async openByNumber(byTable: Map<string, CheckSummary[]>): Promise<void> {
+    const res = await modal(
+      'Open table',
+      `<input type="hidden" name="table"><div class="table-numbers">${this.menu!.tables
+        .map((t) => {
+          const by = byTable.get(t.code)?.[0]?.waiter;
+          return `<button type="button" data-number="${esc(t.id)}" ${by ? 'disabled' : ''}><strong>${esc(t.code)}</strong>${by ? `<small>${esc(by)}</small>` : ''}</button>`;
+        })
+        .join('')}</div>`,
+      {
+        submit: '', // tapping a number is enough
+        onMount: (f) => {
+          f.querySelectorAll<HTMLButtonElement>('[data-number]').forEach((b) =>
+            b.addEventListener('click', () => {
+              f.querySelector<HTMLInputElement>('[name=table]')!.value = b.dataset.number!;
+              (f as HTMLFormElement).requestSubmit();
+            }),
+          );
+        },
+      },
+    );
+    if (res?.table) await this.newCheck('table', res.table);
+  }
+
   private async pickCheck(list: CheckSummary[]) {
     const res = await modal(
       'Which check?',
@@ -487,7 +520,7 @@ export class WaiterApp {
     } catch (err) {
       if (!(err instanceof OfflineError)) return showError(err);
       // Offline: keep the check on the device and send it later (OPS-05).
-      this.enqueue({ method: 'POST', path: `${this.pos}/outlets/${this.outletCode}/checks`, body: payload, key, label: 'Open check', checkId: id });
+      this.enqueue({ method: 'POST', path: `${this.pos}/outlets/${this.outletCode}/checks`, body: { ...payload, savedOffline: true }, key, label: 'Open check', checkId: id });
       const table = this.menu!.tables.find((t) => t.id === tableId);
       this.check = {
         id, number: 'Offline', status: 'open', serviceType: String(payload.serviceType), tableId: tableId ?? null, tableCode: table?.code ?? null,
@@ -891,8 +924,9 @@ export class WaiterApp {
     if (!(await this.customerBeforeSettling())) return;
     const c = this.check!;
     const due = c.totals.balance;
-    const stk = await this.mpesaEnabled();
-    const c2b = stk && !!this.mpesaStatus?.c2b;
+    const mpesa = await this.mpesaEnabled();
+    const stk = mpesa && this.mpesaStatus?.posPrompts !== false;
+    const c2b = mpesa && !!this.mpesaStatus?.c2b;
     const res = await modal(
       `Pay ${c.number}`,
       `<p class="big-number">KSh ${kes(due)} due</p>
@@ -978,12 +1012,12 @@ export class WaiterApp {
   // ---------------------------------------------------------------------------
   // M-PESA Express prompts (INT-01)
   // ---------------------------------------------------------------------------
-  private mpesaStatus: { enabled: boolean; c2b?: boolean } | null = null;
+  private mpesaStatus: { enabled: boolean; c2b?: boolean; posPrompts?: boolean } | null = null;
 
   private async mpesaEnabled(): Promise<boolean> {
     if (this.mpesaStatus === null) {
       try {
-        this.mpesaStatus = await api.get<{ enabled: boolean; c2b?: boolean }>(`/properties/${this.property}/mpesa/status`);
+        this.mpesaStatus = await api.get<{ enabled: boolean; c2b?: boolean; posPrompts?: boolean }>(`/properties/${this.property}/mpesa/status`);
       } catch {
         return false; // offline or not allowed: fall back to typing the code
       }

@@ -107,6 +107,11 @@ a.mode { text-decoration: none; box-sizing: border-box; }
 .table.busy span { color: #fff; font-weight: 600; }
 .table.ready { border-color: var(--ys-amber); box-shadow: 0 0 0 3px rgb(232 163 61 / 45%); }
 .table i { position: absolute; top: 8px; right: 10px; font-style: normal; font-size: 11px; font-weight: 700; background: var(--ys-amber); color: var(--ys-night); padding: 2px 8px; border-radius: 999px; }
+.table-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; max-height: 60vh; overflow-y: auto; }
+.table-numbers button { display: grid; align-content: center; justify-items: center; min-height: 60px; padding: 4px; }
+.table-numbers strong { font-size: 22px; }
+.table-numbers small { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-numbers button:disabled { opacity: .45; }
 .check-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .check-list li.muted { grid-column: 1 / -1; }
 .check-card { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; padding: 14px 16px; background: var(--surface); border-radius: 16px; }

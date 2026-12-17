@@ -68,6 +68,8 @@ export interface OpenCheckInput {
   notes?: string | null;
   deviceId?: string | null;
   clientOpenedAt?: string | null;
+  /** Opened while the connection was down, so the table rule could not be shown; the sale is kept. */
+  savedOffline?: boolean;
 }
 
 export interface AddLinesInput {
@@ -111,7 +113,36 @@ export class PosChecksService {
     const check = rows[0];
     if (!check) throw new NotFoundException('Check not found at this property');
     if (requireOpen && check.status !== 'open') throw conflict(`Check ${check.number} is ${check.status}`, 'check_closed');
+    await this.assertOwnTable(q, check);
     return check;
+  }
+
+  /**
+   * Where the outlet keeps one waiter per table, another waiter cannot use that
+   * table's bill. Bar staff, cashiers and supervisors can, to take payment.
+   */
+  private async assertOwnTable(q: Queryable, check: LockedCheck): Promise<void> {
+    const user = requestContext.get()?.user;
+    if (!user || !check.tableId || check.waiterId === user.id || !user.roles.includes('waiter') || hasPermission(user.roles, 'pos.counter')) return;
+    const { rows } = await q.query<{ code: string; waiter: string }>(
+      `SELECT t.code, u.display_name AS waiter FROM pos_tables t JOIN outlets o ON o.id = t.outlet_id JOIN users u ON u.id = $2
+        WHERE t.id = $1 AND o.one_waiter_per_table`,
+      [check.tableId, check.waiterId],
+    );
+    if (rows[0]) throw conflict(`Table ${rows[0].code} is served by ${rows[0].waiter}`, 'table_taken');
+  }
+
+  /** Refuses a table that has another person's open bill, where the outlet keeps one waiter per table. */
+  private async assertTableFree(q: Queryable, outlet: PosOutlet, tableId: string, waiterId: string | null): Promise<void> {
+    if (!outlet.oneWaiterPerTable) return;
+    // Locked, so two waiters opening the same table at once cannot both get it.
+    const { rows: [table] } = await q.query<{ code: string }>('SELECT code FROM pos_tables WHERE id = $1 FOR UPDATE', [tableId]);
+    const { rows } = await q.query<{ waiter: string }>(
+      `SELECT u.display_name AS waiter FROM pos_checks c JOIN users u ON u.id = c.waiter_id
+        WHERE c.table_id = $1 AND c.status = 'open' AND c.waiter_id IS DISTINCT FROM $2 LIMIT 1`,
+      [tableId, waiterId],
+    );
+    if (rows[0]) throw conflict(`Table ${table.code} is already served by ${rows[0].waiter}; choose another table`, 'table_taken');
   }
 
   /** Lines of a check; `where` may use $2, $3 … for `params`. */
@@ -248,6 +279,7 @@ export class PosChecksService {
       if (input.tableId) {
         const { rowCount } = await q.query('SELECT 1 FROM pos_tables WHERE id = $1 AND outlet_id = $2 AND is_active', [input.tableId, outlet.id]);
         if (!rowCount) throw new BadRequestException(`That table is not at ${outlet.name}`);
+        if (!input.savedOffline) await this.assertTableFree(q, outlet, input.tableId, actorId());
       }
       if (input.serviceType === 'counter' && outlet.counterStaffOnly) {
         const roles = requestContext.get()?.user?.roles ?? [];
@@ -722,6 +754,7 @@ export class PosChecksService {
       if (input.tableId) {
         const { rowCount } = await q.query('SELECT 1 FROM pos_tables WHERE id = $1 AND outlet_id = $2 AND is_active', [input.tableId, check.outletId]);
         if (!rowCount) throw new BadRequestException('That table is not at this outlet');
+        if (input.tableId !== check.tableId) await this.assertTableFree(q, await outletById(q, check.outletId), input.tableId, input.waiterId ?? check.waiterId);
       }
       if (input.tableId === null && check.serviceType === 'table') throw new BadRequestException('A table-service check needs a table');
       if (input.waiterId) {

@@ -170,7 +170,22 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
 
   it('says whether prompts are switched on', async () => {
     const res = await api('k1.waiter').get(`${K1}/mpesa/status`).expect(200);
-    expect(res.body).toEqual({ enabled: true, environment: 'sandbox', c2b: false });
+    expect(res.body).toEqual({ enabled: true, environment: 'sandbox', c2b: false, posPrompts: true });
+  });
+
+  it('a manager switches prompts off on the POS; typing the code still works (K1, 17 Dec 2026)', async () => {
+    const check = await sodaCheck();
+    await api('k1.manager').put(`${K1}/pos/settings`, { posMpesaPrompts: false }).expect(200);
+    try {
+      expect((await api('k1.waiter').get(`${K1}/mpesa/status`).expect(200)).body).toMatchObject({ enabled: true, posPrompts: false });
+      const before = pushes.length;
+      const refused = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/prompt`, { phone: '0708 374 149' }).expect(409);
+      expect(refused.body.error).toBe('mpesa_prompts_off');
+      expect(pushes).toHaveLength(before);
+      await api('k1.bartender').post(`${K1}/pos/checks/${check.id}/payments`, { tenders: [{ tender: 'mpesa', amount: check.totals.total, reference: 'TLPROMPT01' }] }).expect(200);
+    } finally {
+      await api('k1.manager').put(`${K1}/pos/settings`, { posMpesaPrompts: true }).expect(200);
+    }
   });
 
   it('prompts the phone, then records the payment once after the callback is verified, closes the bill and queues SAP', async () => {

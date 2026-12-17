@@ -6,6 +6,8 @@ import { outletByCode } from './common';
 export interface PropertySettingsInput {
   businessDayCutoff?: string;
   posDiscountFreePercent?: string;
+  /** Off: the POS does not offer M-PESA prompts; staff type or check the code (K1, 17 Dec 2026). */
+  posMpesaPrompts?: boolean;
 }
 
 export interface OutletPosSettingsInput {
@@ -19,6 +21,10 @@ export interface OutletPosSettingsInput {
   counterStaffOnly?: boolean;
   /** The first payment of the day opens the taker's shift with a zero float (K1, 17 Dec 2026). */
   autoOpenShift?: boolean;
+  /** An occupied table belongs to the waiter who opened its bill (K1, 17 Dec 2026). */
+  oneWaiterPerTable?: boolean;
+  /** Tables numbered 1 to this; any other table of the outlet is retired. */
+  tableCount?: number;
   /** Replaces the outlet's licensed hours; a weekday left out sells no alcohol. */
   liquorHours?: { weekday: number; opensAt: string; closesAt: string }[];
   /** Station codes for kitchen and bar tickets; null removes the route. */
@@ -42,7 +48,8 @@ export class PosSettingsService {
     return this.db.tx(async (q) => {
       const { rows: [property] } = await q.query(
         `SELECT code, name, timezone, to_char(business_day_cutoff, 'HH24:MI') AS "businessDayCutoff",
-                pos_discount_free_percent::text AS "posDiscountFreePercent", current_business_date AS "currentBusinessDate"
+                pos_discount_free_percent::text AS "posDiscountFreePercent", current_business_date AS "currentBusinessDate",
+                pos_mpesa_prompts AS "posMpesaPrompts"
            FROM properties WHERE id = $1`,
         [propertyId],
       );
@@ -50,7 +57,8 @@ export class PosSettingsService {
         `SELECT o.id, o.code, o.name, o.type::text AS type, o.is_active AS "isActive", o.pos_enabled AS "posEnabled",
                 o.sells_alcohol AS "sellsAlcohol", to_char(o.business_day_cutoff, 'HH24:MI') AS "businessDayCutoff",
                 o.service_types AS "serviceTypes", o.liquor_policy AS "liquorPolicy", o.stock_policy AS "stockPolicy",
-                o.counter_staff_only AS "counterStaffOnly", o.auto_open_shift AS "autoOpenShift",
+                o.counter_staff_only AS "counterStaffOnly", o.auto_open_shift AS "autoOpenShift", o.one_waiter_per_table AS "oneWaiterPerTable",
+                (SELECT count(*)::int FROM pos_tables t WHERE t.outlet_id = o.id AND t.is_active) AS "tableCount",
                 coalesce((SELECT jsonb_agg(jsonb_build_object('weekday', h.weekday, 'opensAt', to_char(h.opens_at, 'HH24:MI'),
                                                               'closesAt', to_char(h.closes_at, 'HH24:MI')) ORDER BY h.weekday)
                             FROM outlet_liquor_hours h WHERE h.outlet_id = o.id), '[]') AS "liquorHours",
@@ -69,20 +77,21 @@ export class PosSettingsService {
 
   async updateProperty(propertyId: string, input: PropertySettingsInput) {
     return this.db.tx(async (q) => {
-      const { rows: [old] } = await q.query<{ cutoff: string; free: string }>(
-        `SELECT to_char(business_day_cutoff, 'HH24:MI') AS cutoff, pos_discount_free_percent::text AS free FROM properties WHERE id = $1 FOR UPDATE`,
+      const { rows: [old] } = await q.query<{ cutoff: string; free: string; prompts: boolean }>(
+        `SELECT to_char(business_day_cutoff, 'HH24:MI') AS cutoff, pos_discount_free_percent::text AS free, pos_mpesa_prompts AS prompts FROM properties WHERE id = $1 FOR UPDATE`,
         [propertyId],
       );
       if (!old) throw new NotFoundException('Property not found');
       await q.query(
         `UPDATE properties SET business_day_cutoff = coalesce($2::time, business_day_cutoff),
-                pos_discount_free_percent = coalesce($3::numeric, pos_discount_free_percent)
+                pos_discount_free_percent = coalesce($3::numeric, pos_discount_free_percent),
+                pos_mpesa_prompts = coalesce($4::boolean, pos_mpesa_prompts)
           WHERE id = $1`,
-        [propertyId, input.businessDayCutoff ?? null, input.posDiscountFreePercent ?? null],
+        [propertyId, input.businessDayCutoff ?? null, input.posDiscountFreePercent ?? null, input.posMpesaPrompts ?? null],
       );
       await this.audit.record({
         action: 'property.settings', entityType: 'property', entityId: propertyId, propertyId,
-        previousValues: { businessDayCutoff: old.cutoff, posDiscountFreePercent: old.free },
+        previousValues: { businessDayCutoff: old.cutoff, posDiscountFreePercent: old.free, posMpesaPrompts: old.prompts },
         newValues: { ...input },
       });
       return this.get(propertyId);
@@ -106,7 +115,22 @@ export class PosSettingsService {
       if (input.stockPolicy !== undefined) set('stock_policy', input.stockPolicy);
       if (input.counterStaffOnly !== undefined) set('counter_staff_only', input.counterStaffOnly);
       if (input.autoOpenShift !== undefined) set('auto_open_shift', input.autoOpenShift);
+      if (input.oneWaiterPerTable !== undefined) set('one_waiter_per_table', input.oneWaiterPerTable);
       if (sets.length) await q.query(`UPDATE outlets SET ${sets.join(', ')} WHERE id = $1`, params);
+
+      if (input.tableCount !== undefined) {
+        // Tables are never deleted: old bills keep the table they were served at.
+        await q.query(
+          `INSERT INTO pos_tables (property_id, outlet_id, code, sort_order) SELECT $1, $2, n::text, n FROM generate_series(1, $3::int) n
+           ON CONFLICT (outlet_id, code) DO UPDATE SET is_active = true, sort_order = EXCLUDED.sort_order`,
+          [propertyId, outlet.id, input.tableCount],
+        );
+        await q.query(
+          `UPDATE pos_tables SET is_active = false
+            WHERE outlet_id = $1 AND is_active AND code NOT IN (SELECT n::text FROM generate_series(1, $2::int) n)`,
+          [outlet.id, input.tableCount],
+        );
+      }
 
       if (input.liquorHours) {
         const days = input.liquorHours.map((h) => h.weekday);
@@ -135,7 +159,7 @@ export class PosSettingsService {
       await this.audit.record({
         action: 'outlet.pos_settings', entityType: 'outlet', entityId: outlet.id, propertyId,
         previousValues: { posEnabled: outlet.posEnabled, businessDayCutoff: outlet.ownCutoff, serviceTypes: outlet.serviceTypes,
-          liquorPolicy: outlet.liquorPolicy, stockPolicy: outlet.stockPolicy, counterStaffOnly: outlet.counterStaffOnly, autoOpenShift: outlet.autoOpenShift },
+          liquorPolicy: outlet.liquorPolicy, stockPolicy: outlet.stockPolicy, counterStaffOnly: outlet.counterStaffOnly, autoOpenShift: outlet.autoOpenShift, oneWaiterPerTable: outlet.oneWaiterPerTable },
         newValues: { ...input },
       });
       const all = await this.get(propertyId);

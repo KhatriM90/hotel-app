@@ -38,6 +38,7 @@ const OpenCheck = z.object({
   notes: z.string().max(500).nullish(),
   deviceId: z.string().regex(/^[A-Za-z0-9._:-]{4,80}$/).nullish(),
   clientOpenedAt: z.string().datetime({ offset: true }).nullish(),
+  savedOffline: z.boolean().optional(),
 });
 const AddLines = z.object({
   lines: z
@@ -141,7 +142,7 @@ const HouseAccount = z.object({
   costCentre: z.string().max(40).nullish(),
 });
 const PropertySettings = z
-  .object({ businessDayCutoff: Time.optional(), posDiscountFreePercent: Percent.optional() })
+  .object({ businessDayCutoff: Time.optional(), posDiscountFreePercent: Percent.optional(), posMpesaPrompts: z.boolean().optional() })
   .refine((v) => Object.keys(v).length > 0, 'nothing to change');
 const OutletSettings = z.object({
   posEnabled: z.boolean().optional(),
@@ -151,6 +152,8 @@ const OutletSettings = z.object({
   stockPolicy: z.enum(['block', 'warn']).optional(),
   counterStaffOnly: z.boolean().optional(),
   autoOpenShift: z.boolean().optional(),
+  oneWaiterPerTable: z.boolean().optional(),
+  tableCount: z.number().int().min(1).max(200).optional(),
   liquorHours: z.array(z.object({ weekday: z.number().int().min(1).max(7), opensAt: Time, closesAt: Time })).max(7).optional(),
   routes: z.object({ kitchen: Code.nullish(), bar: Code.nullish() }).optional(),
 });
