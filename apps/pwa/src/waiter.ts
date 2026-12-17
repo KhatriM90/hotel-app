@@ -191,7 +191,8 @@ export class WaiterApp {
   private checks: CheckSummary[] = [];
   private check: Check | null = null;
   private basket: BasketLine[] = [];
-  private category = 'FAV';
+  /** The open item group; '' shows the groups themselves. */
+  private category = '';
   private search = '';
   private selected = new Set<string>();
   private readonly queue = new OfflineQueue();
@@ -496,7 +497,7 @@ export class WaiterApp {
       this.saveLocal(this.check);
       toast('Offline: the check is saved on this tablet and will be sent when the connection returns', 'info');
     }
-    this.category = 'FAV';
+    this.category = '';
     this.selected.clear();
     this.renderCheck();
   }
@@ -512,7 +513,7 @@ export class WaiterApp {
     }
     this.basket = [];
     this.selected.clear();
-    this.category = 'FAV';
+    this.category = '';
     this.renderCheck();
   }
 
@@ -539,9 +540,6 @@ export class WaiterApp {
     const kind = { table: 'Dine-in', counter: 'Counter', takeaway: 'Takeaway', room_service: 'Room service' }[c.serviceType] ?? c.serviceType;
     const due = addMoney(c.totals.balance, basketTotal);
     const noPay = offline || this.basket.length > 0 || !Number(c.totals.balance);
-    // The group list scrolls on its own; keep its place when the screen is redrawn.
-    const groupScroll = this.root.querySelector('[data-cats]')?.scrollTop ?? 0;
-    const cats = [{ code: 'ALL', name: 'All' }, { code: 'FAV', name: '★ Favourites' }, ...m.categories];
 
     this.screen(
       'menu',
@@ -553,12 +551,7 @@ export class WaiterApp {
             ${open ? '' : `<span class="chip">${esc(c.status)}</span>`}
           </div>
           <label class="search"><span aria-hidden="true">⌕</span><input type="search" data-search placeholder="Search item or code…" value="${esc(this.search)}" ${open ? '' : 'disabled'}></label>
-          <div class="browse">
-          <nav class="cats" aria-label="Item groups" data-cats>
-            ${cats.map((k) => `<button class="${this.category === k.code ? 'on' : ''} ${tileClass(k.code)}" data-cat="${esc(k.code)}">${esc(k.name)}</button>`).join('')}
-          </nav>
           <div class="items" data-items>${this.itemsHtml()}</div>
-          </div>
         </section>
         <section class="order">
           <header><h2>Current order</h2><span>${esc(where)} / ${esc(c.number)}</span></header>
@@ -634,19 +627,10 @@ export class WaiterApp {
       </div>`,
     );
 
-    this.root.querySelector('[data-cats]')!.scrollTop = groupScroll;
     const on = (sel: string, fn: (el: HTMLElement) => void) => this.root.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener('click', () => fn(el)));
     on('[data-act=back]', () => {
       const finished = c.status !== 'open';
       void this.showFloor().then(() => finished && this.afterSale());
-    });
-    on('[data-cat]', (el) => {
-      this.category = el.dataset.cat!;
-      this.search = '';
-      this.renderCheck();
-      // Far down a long list, a new group starts from its first item.
-      const browse = this.root.querySelector('.browse')!;
-      if (browse.getBoundingClientRect().top < 0) browse.scrollIntoView({ block: 'start' });
     });
     const search = this.root.querySelector<HTMLInputElement>('[data-search]')!;
     search.addEventListener('input', () => {
@@ -655,6 +639,16 @@ export class WaiterApp {
     });
     // Delegated, so tiles redrawn by the search keep working.
     this.root.querySelector('[data-items]')!.addEventListener('click', (e) => {
+      const group = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
+      if (group) {
+        this.category = group.dataset.cat!;
+        this.search = '';
+        this.renderCheck();
+        // Far down a long list, the next one starts from its top.
+        const items = this.root.querySelector('[data-items]')!;
+        if (items.getBoundingClientRect().top < 0) items.scrollIntoView({ block: 'start' });
+        return;
+      }
       const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-item]');
       if (tile && !tile.hasAttribute('disabled')) void this.pickItem(tile.dataset.item!);
     });
@@ -708,17 +702,25 @@ export class WaiterApp {
     act('customer', () => this.askCustomer(false));
   }
 
-  /** Menu tiles for the chosen category, or every item matching the search. */
+  /** The item groups as tiles, the items of the open group, or every item matching the search. */
   private itemsHtml(): string {
     const m = this.menu!;
     const c = this.check!;
     const term = this.search.trim().toLowerCase();
-    const visible = groupItems(m.items).filter((g) =>
+    const all = groupItems(m.items);
+    const groups = menuGroups(m.categories, all.map((g) => ({ categoryCode: g.rows[0].categoryCode, isFavourite: g.rows.some((r) => r.isFavourite) })));
+    if (!term && !this.category) {
+      return groups
+        .map((k) => `<button class="tile ${tileClass(k.code)}" data-cat="${esc(k.code)}"><strong>${esc(k.name)}</strong><span>${k.count} item${k.count === 1 ? '' : 's'}</span></button>`)
+        .join('');
+    }
+    const head = term ? '' : `<div class="group-head"><button data-cat="">‹ All groups</button><h2>${esc(groups.find((k) => k.code === this.category)?.name ?? '')}</h2></div>`;
+    const visible = all.filter((g) =>
       term
         ? g.rows.some((r) => r.name.toLowerCase().includes(term) || r.code.toLowerCase().includes(term))
         : this.category === 'ALL' || (this.category === 'FAV' ? g.rows.some((r) => r.isFavourite) : g.rows[0].categoryCode === this.category),
     );
-    return (
+    return head + (
       visible
         .map((g) => {
           const r = g.rows[0];
@@ -1618,6 +1620,18 @@ export function evenShare(amount: string, people: number): string {
   const cents = BigInt(whole) * 100n + BigInt((frac + '00').slice(0, 2));
   const share = people > 1 ? cents / BigInt(people) : cents;
   return `${share / 100n}.${String(share % 100n).padStart(2, '0')}`;
+}
+
+/** Groups to choose from: favourites first when there are any, then each group with items, then everything. */
+export function menuGroups(
+  categories: Array<{ code: string; name: string }>,
+  items: Array<{ categoryCode: string; isFavourite: boolean }>,
+): Array<{ code: string; name: string; count: number }> {
+  return [
+    { code: 'FAV', name: '★ Favourites', count: items.filter((i) => i.isFavourite).length },
+    ...categories.map((k) => ({ code: k.code, name: k.name, count: items.filter((i) => i.categoryCode === k.code).length })),
+    { code: 'ALL', name: 'All items', count: items.length },
+  ].filter((k) => k.count > 0);
 }
 
 /** Tile colour by category, so a waiter finds food, beer, spirits and soft drinks at a glance. */

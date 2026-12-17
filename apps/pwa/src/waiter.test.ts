@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenCounter, customerLine, evenShare, KRA_PIN, newlyReady, sapLabel, sentMessage, tileClass } from './waiter';
+import { canOpenCounter, customerLine, evenShare, KRA_PIN, menuGroups, newlyReady, sapLabel, sentMessage, tileClass } from './waiter';
 
 describe('split evenly', () => {
   it('gives each person a share rounded down to the cent', () => {
@@ -16,6 +16,19 @@ describe('tile colours', () => {
     expect(tileClass('MAINS')).toBe('t-food');
     expect(tileClass('NEWCAT')).toBe(tileClass('NEWCAT'));
     expect(tileClass('NEWCAT')).toMatch(/^t-/);
+  });
+});
+
+describe('item groups', () => {
+  const cats = [{ code: 'BEER', name: 'Beers' }, { code: 'SHISHA', name: 'Shisha' }];
+  it('lists groups that have items, then all items', () => {
+    expect(menuGroups(cats, [{ categoryCode: 'BEER', isFavourite: false }])).toEqual([
+      { code: 'BEER', name: 'Beers', count: 1 },
+      { code: 'ALL', name: 'All items', count: 1 },
+    ]);
+  });
+  it('puts favourites first when there are any', () => {
+    expect(menuGroups(cats, [{ categoryCode: 'BEER', isFavourite: true }])[0]).toEqual({ code: 'FAV', name: '★ Favourites', count: 1 });
   });
 });
 

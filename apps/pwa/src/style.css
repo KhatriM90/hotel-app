@@ -124,12 +124,10 @@ a.mode { text-decoration: none; box-sizing: border-box; }
 .search input { flex: 1; border: 0; background: transparent; font-size: 18px; min-height: 56px; padding: 0; }
 .search input:focus-visible { outline: none; }
 .search:focus-within { border-color: var(--ys-amber); }
-/* Item groups run top to bottom beside the items (K1, 17 Dec 2026) and scroll on their own. */
-.browse { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 14px; align-items: start; scroll-margin-top: 12px; }
-.cats { display: grid; gap: 8px; position: sticky; top: 12px; max-height: max(300px, calc(100dvh - 335px)); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin; }
-.cats button { min-height: 64px; padding: 8px 12px; text-align: left; font-size: 17px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; background: var(--surface); border-color: var(--line-dark); border-left: 8px solid var(--cat, var(--line-dark)); border-radius: 14px; }
-.cats button.on { background: var(--cat, var(--ys-amber)); border-color: var(--cat, var(--ys-amber)); color: #fff; font-weight: 700; }
-.cats button.t-all.on, .cats button.t-fav.on { background: var(--ys-amber); border-color: var(--ys-amber); color: var(--ys-night); }
+/* The item groups fill the menu area as tiles; an open group shows its name and the way back (K1, 17 Dec 2026). */
+.group-head { grid-column: 1 / -1; position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 6px 0; background: var(--bg); }
+.group-head button { min-height: 56px; padding: 0 20px; font-size: 18px; font-weight: 700; background: var(--surface-2); }
+.group-head h2 { margin: 0; font-size: 22px; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .tile { position: relative; display: grid; gap: 6px; align-content: center; justify-items: center; text-align: center; min-height: 118px; padding: 12px;
   border: 0; border-radius: 16px; color: #fff; background: linear-gradient(165deg, color-mix(in srgb, var(--cat) 82%, #fff), var(--cat));
@@ -245,9 +243,7 @@ canvas.sig { width: 100%; height: 160px; border: 1px dashed var(--ink-dim); bord
 }
 
 @media (max-width: 600px) {
-  .browse { grid-template-columns: 112px minmax(0, 1fr); gap: 10px; }
-  .cats button { min-height: 60px; padding: 6px 8px; font-size: 14px; border-left-width: 6px; }
-  .items { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
+  .items { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 }
 
 /* Kahama meeting fixes (9 Nov 2026) --------------------------------------- */
