@@ -258,6 +258,7 @@ interface OutletSettings {
   liquorPolicy: 'block' | 'warn';
   stockPolicy: 'block' | 'warn';
   counterStaffOnly: boolean;
+  autoOpenShift: boolean;
   liquorHours: Array<{ weekday: number; opensAt: string; closesAt: string }>;
   routes: { kitchen?: string; bar?: string };
 }
@@ -305,6 +306,7 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
     liquorPolicy: o.liquorPolicy,
     stockPolicy: o.stockPolicy,
     counterStaffOnly: o.counterStaffOnly,
+    autoOpenShift: o.autoOpenShift,
     kitchen: o.routes.kitchen ?? '',
     bar: o.routes.bar ?? '',
   });
@@ -324,6 +326,7 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
       liquorPolicy: form.liquorPolicy,
       stockPolicy: form.stockPolicy,
       counterStaffOnly: form.counterStaffOnly,
+      autoOpenShift: form.autoOpenShift,
       routes: { kitchen: form.kitchen || null, bar: form.bar || null },
       ...(o.sellsAlcohol ? { liquorHours: hours.flatMap((h, i) => (h.on ? [{ weekday: i + 1, opensAt: h.opensAt, closesAt: h.closesAt }] : [])) } : {}),
     };
@@ -374,6 +377,11 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
           <Field label="Counter sales and bar tabs" hint="Who may open a counter sale or a bar tab on the tablet.">
             <select value={form.counterStaffOnly ? 'staff' : 'all'} onChange={(e) => set({ counterStaffOnly: e.target.value === 'staff' })}>
               <option value="all">Any POS user</option><option value="staff">Barmen, cashiers and supervisors only</option>
+            </select>
+          </Field>
+          <Field label="Opening a cash shift" hint="By itself: a person's first payment of the day opens their shift with 0. After closing a shift, the next one is opened by hand.">
+            <select value={form.autoOpenShift ? 'auto' : 'hand'} onChange={(e) => set({ autoOpenShift: e.target.value === 'auto' })}>
+              <option value="hand">By hand, with a float</option><option value="auto">By itself, with 0</option>
             </select>
           </Field>
         </div>

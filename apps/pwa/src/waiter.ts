@@ -35,7 +35,7 @@ interface ModifierGroup {
   options: Array<{ id: string; code: string; name: string; priceDelta: string }>;
 }
 interface Menu {
-  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean };
+  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean; autoOpenShift?: boolean };
   localTime: string;
   liquorAllowedNow: boolean;
   categories: Array<{ code: string; name: string }>;
@@ -966,8 +966,8 @@ export class WaiterApp {
       this.check = out;
       toast(Number(out.change) ? `Paid. Change: KES ${kes(out.change)}` : out.status === 'closed' ? 'Paid and closed' : `Paid. ${kes(out.totals.balance)} still due`, 'ok');
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'no_open_shift') {
-        toast('Open your cash shift before taking cash', 'error');
+      if (err instanceof ApiError && (err.code === 'no_open_shift' || err.code === 'shift_closed')) {
+        toast(err.message, 'error');
         return this.shiftDialog();
       }
       throw err;
@@ -1568,7 +1568,7 @@ export class WaiterApp {
     type Shift = { id: string; number: string; outletName: string; openingFloat: string; openedAt: string; movements: Array<{ kind: string; amount: string; reason: string }>; sales: Array<Pick<CheckSummary, 'number' | 'settlement' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'>>; salesTotal: string };
     const current = await api.get<Shift | ''>(`${this.pos}/shifts/current`);
     if (!current) {
-      const res = await modal('Open cash shift', `<p>Count the float in the drawer at ${esc(this.menu!.outlet.name)}.</p><label>Opening float (KES)<input name="float" inputmode="decimal" required pattern="\\d+(\\.\\d{1,2})?"></label>`, {
+      const res = await modal('Open cash shift', `<p>Count the float in the drawer at ${esc(this.menu!.outlet.name)}.</p><label>Opening float (KES)<input name="float" inputmode="decimal" required ${this.menu!.outlet.autoOpenShift ? 'value="0"' : ''} pattern="\\d+(\\.\\d{1,2})?"></label>`, {
         submit: 'Open shift',
       });
       if (!res) return;

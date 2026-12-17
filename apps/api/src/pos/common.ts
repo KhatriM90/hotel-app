@@ -25,6 +25,8 @@ export interface PosOutlet {
   sapCardCode: string | null;
   /** Counter sales and bar tabs only for staff with pos.counter (barmen, cashiers, supervisors). */
   counterStaffOnly: boolean;
+  /** A person's first payment of the trading day opens their shift with a zero float. */
+  autoOpenShift: boolean;
 }
 
 export const OUTLET_SQL = `
@@ -35,7 +37,7 @@ export const OUTLET_SQL = `
          o.service_types AS "serviceTypes", o.liquor_policy AS "liquorPolicy", o.stock_policy AS "stockPolicy",
          o.sap_dimension2_code AS "sapDimension2Code", o.issuing_warehouse_code AS "issuingWarehouseCode",
          o.sap_card_code AS "sapCardCode",
-         o.counter_staff_only AS "counterStaffOnly"
+         o.counter_staff_only AS "counterStaffOnly", o.auto_open_shift AS "autoOpenShift"
     FROM outlets o JOIN properties p ON p.id = o.property_id`;
 
 export async function outletByCode(q: Queryable, propertyId: string, code: string, requirePos = true): Promise<PosOutlet> {

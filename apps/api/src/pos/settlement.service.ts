@@ -10,6 +10,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PosChecksService, LockedCheck } from './checks.service';
 import { actorId, event, inclusiveTaxes, outletById } from './common';
 import { PosDaysService } from './days.service';
+import { PosShiftsService } from './shifts.service';
 
 export interface PosTenderInput {
   tender: PosTender;
@@ -64,6 +65,7 @@ export class PosSettlementService {
     private readonly db: DbService,
     private readonly checks: PosChecksService,
     private readonly days: PosDaysService,
+    private readonly shifts: PosShiftsService,
     private readonly folios: FoliosService,
     private readonly approvals: ApprovalsService,
     private readonly numbering: NumberingService,
@@ -90,18 +92,22 @@ export class PosSettlementService {
   /**
    * Every payment, cash or not, is taken on the taker's open shift, waiters
    * included: once a shift closes, no M-PESA, card or bank code can be claimed
-   * on it (Manish Khatri for K1, 3 Dec 2026; cash since POS-13).
+   * on it (Manish Khatri for K1, 3 Dec 2026; cash since POS-13). Where the
+   * outlet says so, the first shift of the day opens itself at zero.
    */
-  private async needOpenShift(q: Queryable, propertyId: string, businessDate: string): Promise<string> {
+  private async needOpenShift(q: Queryable, propertyId: string, check: LockedCheck): Promise<string> {
     const shiftId = await this.openShift(q, propertyId);
     if (shiftId) return shiftId;
     const { rows: [closed] } = await q.query<{ number: string }>(
       `SELECT s.number FROM cashier_shifts s JOIN pos_outlet_days d ON d.id = s.outlet_day_id
         WHERE s.property_id = $1 AND s.user_id = $2 AND s.status <> 'open' AND d.business_date = $3
         ORDER BY s.closed_at DESC NULLS LAST LIMIT 1`,
-      [propertyId, actorId(), businessDate],
+      [propertyId, actorId(), check.businessDate],
     );
     if (closed) throw conflict(`Your shift ${closed.number} is closed; open a new shift before taking more payments`, 'shift_closed');
+    if ((await outletById(q, check.outletId)).autoOpenShift) {
+      return this.shifts.openAtZero(q, propertyId, check.outletId, check.outletDayId, check.businessDate);
+    }
     throw conflict('Open your shift before taking a payment (POS-13)', 'no_open_shift');
   }
 
@@ -124,7 +130,7 @@ export class PosSettlementService {
           'nothing_due',
         );
       }
-      const shiftId = await this.needOpenShift(q, propertyId, check.businessDate);
+      const shiftId = await this.needOpenShift(q, propertyId, check);
       let change = Money.zero();
       for (const [i, x] of tenders.entries()) {
         const amount = Money.of(x.amount);
@@ -173,7 +179,7 @@ export class PosSettlementService {
    */
   async promptable(q: Queryable, propertyId: string, checkId: string): Promise<{ check: LockedCheck; due: string }> {
     const check = await this.checks.lock(q, propertyId, checkId);
-    await this.needOpenShift(q, propertyId, check.businessDate);
+    await this.needOpenShift(q, propertyId, check);
     const t = await this.totals(q, check.id);
     const due = Money.of(t.balance).subtract(t.pending).subtract(await this.livePrompts(q, check.id));
     if (due.compare(0) <= 0) throw conflict(`Nothing more can be asked for on ${check.number}`, 'nothing_due');
@@ -214,7 +220,7 @@ export class PosSettlementService {
       const { rows: [p] } = await q.query<{ status: string }>('SELECT status FROM pos_payments WHERE id = $1 FOR UPDATE', [paymentId]);
       if (p.status !== 'pending') throw conflict(`Payment is already ${p.status}`, 'payment_final');
       if (outcome === 'confirmed') {
-        await this.needOpenShift(q, propertyId, check.businessDate);
+        await this.needOpenShift(q, propertyId, check);
         await q.query(`UPDATE pos_payments SET status = 'confirmed', confirmed_at = now(), confirmed_by = $2 WHERE id = $1`, [paymentId, actorId()]);
       } else {
         await q.query(`UPDATE pos_payments SET status = 'failed', failed_reason = $2 WHERE id = $1`, [paymentId, reason ?? 'Not received']);

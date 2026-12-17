@@ -150,6 +150,7 @@ const OutletSettings = z.object({
   liquorPolicy: z.enum(['block', 'warn']).optional(),
   stockPolicy: z.enum(['block', 'warn']).optional(),
   counterStaffOnly: z.boolean().optional(),
+  autoOpenShift: z.boolean().optional(),
   liquorHours: z.array(z.object({ weekday: z.number().int().min(1).max(7), opensAt: Time, closesAt: Time })).max(7).optional(),
   routes: z.object({ kitchen: Code.nullish(), bar: Code.nullish() }).optional(),
 });

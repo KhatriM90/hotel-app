@@ -589,6 +589,34 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
   });
 
   // ---------------------------------------------------------------------------
+  it('where the outlet says so, the first payment opens the shift at zero; after closing it, the next is opened by hand (K1, 17 Dec 2026)', async () => {
+    const settings = (autoOpenShift: boolean) => api('k1.manager').put(`${POS}/outlets/K1-COCKTAIL/settings`, { autoOpenShift }).expect(200);
+    const bill = async () => {
+      const c = await openCheck('k1.bartender', 'K1-COCKTAIL');
+      await add('k1.bartender', c.id, [{ portionId: (await item('K1-COCKTAIL', 'SD-WATER')).portionId, quantity: '1' }]).expect(200);
+      return c.id as string;
+    };
+    const pay = (id: string) => api('k1.bartender').post(`${POS}/checks/${id}/payments`, { tenders: [{ tender: 'cash', amount: '120.00' }] });
+    expect((await settings(true)).body.autoOpenShift).toBe(true);
+    try {
+      const [a, b] = [await bill(), await bill()];
+      await Promise.all([pay(a).expect(200), pay(b).expect(200)]); // sent at once: still one shift
+      const shift = (await api('k1.bartender').get(`${POS}/shifts/current`).expect(200)).body;
+      expect(shift.openingFloat).toBe('0.00');
+      const closed = await api('k1.bartender').post(`${POS}/shifts/${shift.id}/close`, { countedAmount: '240.00' }).expect(200);
+      expect(closed.body).toMatchObject({ expectedAmount: '240.00', variance: '0.00' });
+
+      const late = await bill();
+      expect((await pay(late).expect(409)).body.error).toBe('shift_closed');
+      const next = await api('k1.bartender').post(`${POS}/shifts`, { outletCode: 'K1-COCKTAIL', openingFloat: '0.00' }).expect(201);
+      await pay(late).expect(200);
+      await api('k1.bartender').post(`${POS}/shifts/${next.body.id}/close`, { countedAmount: '120.00' }).expect(200);
+    } finally {
+      await settings(false);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // Small World has the most rooms, so these stays never take rooms the front-desk suite books at K1.
   describe('charge to room (POS-09, BIL-02, BIL-11, BIL-12, AT-02, AT-07, AT-09)', () => {
     const SW = '/api/properties/SW';
