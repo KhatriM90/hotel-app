@@ -1,0 +1,232 @@
+/*
+ * Yeasoft themes (light and dark) for the tablet app, from the Yeasoft Hotel
+ * PMS & POS UI spec (Dec 2026). Colours, type, corners and shadows only: every
+ * screen keeps its layout and buttons. The original YeaStay look is untouched:
+ * every rule here sits under :root[data-theme^='yeasoft'].
+ *
+ * POS action colours: Pay #16A34A, Charge to room #2563EB, Hold #EAB308,
+ * Send to kitchen #9333EA, Discount #F97316, Void #DC3545. Touch targets stay
+ * at 48 px or more with 8 px gaps.
+ */
+
+/* Theme picker in the top bar, all themes. */
+:root header.top .theme-pick { min-height: 40px; padding: 6px 10px; font-size: 14px; border-radius: 10px; background: rgb(255 255 255 / 8%); border-color: rgb(255 255 255 / 25%); color: #fff; }
+:root header.top .theme-pick option { background: #0b2e31; color: #fff; }
+
+/* ---------- Tokens ---------- */
+:root[data-theme='yeasoft-light'] {
+  --ys-teal: #006f65;        /* Primary */
+  --ys-night: #ffffff;       /* Text on primary */
+  --ys-amber: #006f65;       /* Was the YeaStay accent; here the primary */
+  --bg: #f3f6f9;             /* Canvas */
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --line-dark: #d9e1ea;
+  --text: #1e293b;
+  --text-dim: #475569;
+  --paper: #ffffff;
+  --paper-line: #e2e8f0;
+  --ink: #1e293b;
+  --ink-dim: #475569;
+  --ok: #16a34a;
+  --ok-dark: #15803d;
+  --danger: #dc3545;
+  --info: #e3f2fd;
+  --info-ink: #1d4ed8;
+  --hold: #eab308;
+
+  --yx-nav: #102a43;
+  --yx-accent: #00897b;
+  --yx-link: #006f65;
+  --yx-focus: #00897b;
+  --yx-plain: #f1f5f9;       /* Neutral buttons inside cards */
+  --yx-plain-line: #d9e1ea;
+  --yx-select: #e3f2fd;
+  --yx-shadow: 0 1px 2px rgb(16 42 67 / 6%), 0 2px 6px rgb(16 42 67 / 8%);
+  --yx-error: #b91c1c;
+  --yx-warn-bg: #fef9c3; --yx-warn-fg: #854d0e;
+  --yx-ok-bg: #dcfce7; --yx-ok-fg: #166534;
+  --yx-red-bg: #fee2e2; --yx-red-fg: #b91c1c;
+  --yx-blue-bg: #dbeafe; --yx-blue-fg: #1d4ed8;
+  --yx-purple-bg: #f3e8ff; --yx-purple-fg: #7e22ce;
+}
+
+:root[data-theme='yeasoft-dark'] {
+  --ys-teal: #5eead4;
+  --ys-night: #102a43;       /* Navy text on primary */
+  --ys-amber: #5eead4;
+  --bg: #0b1726;
+  --surface: #1e293b;
+  --surface-2: #263449;
+  --line-dark: #334155;
+  --text: #f8fafc;
+  --text-dim: #a3b1c2;
+  --paper: #1e293b;          /* The order card is a surface, not paper, at the bar */
+  --paper-line: #334155;
+  --ink: #f8fafc;
+  --ink-dim: #a3b1c2;
+  --ok: #16a34a;
+  --ok-dark: #4ade80;
+  --danger: #dc3545;
+  --info: #173d56;
+  --info-ink: #bfdbfe;
+  --hold: #eab308;
+
+  --yx-nav: #102a43;
+  --yx-accent: #5eead4;
+  --yx-link: #5eead4;
+  --yx-focus: #5eead4;
+  --yx-plain: #263449;
+  --yx-plain-line: #3b4b63;
+  --yx-select: #173d56;
+  --yx-shadow: 0 1px 2px rgb(0 0 0 / 35%), 0 4px 12px rgb(0 0 0 / 25%);
+  --yx-error: #fca5a5;
+  --yx-warn-bg: rgb(234 179 8 / 18%); --yx-warn-fg: #fde047;
+  --yx-ok-bg: rgb(22 163 74 / 22%); --yx-ok-fg: #86efac;
+  --yx-red-bg: rgb(220 53 69 / 22%); --yx-red-fg: #fca5a5;
+  --yx-blue-bg: rgb(37 99 235 / 25%); --yx-blue-fg: #93c5fd;
+  --yx-purple-bg: rgb(147 51 234 / 25%); --yx-purple-fg: #d8b4fe;
+}
+
+:root[data-theme^='yeasoft'] { font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; }
+:root[data-theme^='yeasoft'] body { font-size: 16px; }
+
+/* ---------- Controls: 8 px corners, 48 px targets, visible focus ---------- */
+:root[data-theme^='yeasoft'] button { border-radius: 8px; }
+:root[data-theme^='yeasoft'] input,
+:root[data-theme^='yeasoft'] select,
+:root[data-theme^='yeasoft'] textarea { border-radius: 8px; font-size: 16px; }
+:root[data-theme='yeasoft-light'] input,
+:root[data-theme='yeasoft-light'] select,
+:root[data-theme='yeasoft-light'] textarea { background: #fff; }
+:root[data-theme^='yeasoft'] button:focus-visible,
+:root[data-theme^='yeasoft'] input:focus-visible,
+:root[data-theme^='yeasoft'] select:focus-visible,
+:root[data-theme^='yeasoft'] summary:focus-visible { outline: 3px solid var(--yx-focus); outline-offset: 2px; }
+:root[data-theme^='yeasoft'] button.primary { background: var(--ys-teal); border-color: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] button.ghost,
+:root[data-theme^='yeasoft'] button.link { color: var(--yx-link); }
+:root[data-theme^='yeasoft'] button.link.light { color: var(--text-dim); }
+:root[data-theme^='yeasoft'] .warn { color: var(--yx-warn-fg); }
+:root[data-theme^='yeasoft'] .error { color: var(--yx-error); }
+
+/* ---------- Top bar and bottom navigation: navy, like the sidebar ---------- */
+:root[data-theme^='yeasoft'] header.top { background: var(--yx-nav); border-bottom-color: rgb(255 255 255 / 8%); color: #fff; }
+:root[data-theme^='yeasoft'] header.top .clock { color: #cbd5e1; border-left-color: rgb(255 255 255 / 15%); }
+:root[data-theme^='yeasoft'] header.top .clock b,
+:root[data-theme^='yeasoft'] header.top .who-name,
+:root[data-theme^='yeasoft'] header.top #who { color: #fff; }
+:root[data-theme^='yeasoft'] header.top #who button { color: #fff; }
+:root[data-theme^='yeasoft'] header.top .theme-pick option { background: var(--yx-nav); }
+:root[data-theme^='yeasoft'] .bottom-nav { background: var(--yx-nav); border-top-color: rgb(255 255 255 / 8%); }
+:root[data-theme^='yeasoft'] .bottom-nav button { color: #e2e8f0; }
+:root[data-theme='yeasoft-light'] .bottom-nav button.on { background: #006f65; color: #fff; box-shadow: inset 0 -3px 0 #5eead4; border-radius: 8px; }
+:root[data-theme='yeasoft-dark'] .bottom-nav button.on { background: #5eead4; color: #102a43; border-radius: 8px; }
+
+:root[data-theme^='yeasoft'] .status.online { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .status.checking { background: var(--yx-warn-bg); color: var(--yx-warn-fg); }
+:root[data-theme^='yeasoft'] .status.offline { background: var(--danger); color: #fff; }
+
+/* ---------- Cards: 12 px radius, subtle shadow ---------- */
+:root[data-theme^='yeasoft'] .card { border-radius: 12px; border-color: var(--line-dark); box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] h1 { font-size: 28px; font-weight: 700; }
+:root[data-theme^='yeasoft'] h2 { letter-spacing: .04em; }
+:root[data-theme^='yeasoft'] .mode { background: var(--surface); border-radius: 12px; border-color: var(--line-dark); border-bottom: 4px solid var(--yx-accent); box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .mode.last { outline-color: var(--yx-accent); }
+:root[data-theme^='yeasoft'] .banner { background: var(--yx-warn-bg); border-color: var(--hold); color: var(--yx-warn-fg); border-radius: 8px; }
+:root[data-theme^='yeasoft'] .chip { background: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .staff-tile { background: var(--surface); border-color: var(--line-dark); border-radius: 12px; box-shadow: var(--yx-shadow); }
+
+/* ---------- Floor ---------- */
+:root[data-theme^='yeasoft'] .tile-btn { color: #fff; border-radius: 8px; }
+:root[data-theme^='yeasoft'] .t-go { background: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .t-tab { background: #7e22ce; }
+:root[data-theme^='yeasoft'] .t-take { background: #1d4ed8; }
+:root[data-theme^='yeasoft'] .t-room { background: #2563eb; }
+:root[data-theme^='yeasoft'] .table { background: var(--surface); border-radius: 12px; border-color: var(--line-dark); }
+:root[data-theme^='yeasoft'] .table.busy { background: var(--yx-select); border: 2px solid var(--yx-accent); }
+:root[data-theme^='yeasoft'] .table.busy span { color: var(--text); }
+:root[data-theme^='yeasoft'] .table.ready { border-color: var(--hold); box-shadow: 0 0 0 3px rgb(234 179 8 / 45%); }
+:root[data-theme^='yeasoft'] .table i { background: var(--hold); color: #1e293b; }
+:root[data-theme^='yeasoft'] .check-card { background: var(--surface); border-radius: 12px; box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .check-card em,
+:root[data-theme^='yeasoft'] .check-card b { color: var(--text); font-variant-numeric: tabular-nums; }
+:root[data-theme^='yeasoft'] .check-card.ready { border-color: var(--hold); box-shadow: inset 4px 0 0 var(--hold), var(--yx-shadow); }
+
+/* ---------- Menu: search, groups, product tiles ---------- */
+:root[data-theme^='yeasoft'] .search { background: var(--surface); border-radius: 8px; box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .search:focus-within { border-color: var(--yx-accent); }
+:root[data-theme^='yeasoft'] .cats button { background: var(--surface); border-radius: 8px; color: var(--text); }
+:root[data-theme^='yeasoft'] .cats button.on,
+:root[data-theme^='yeasoft'] .cats button.t-all.on,
+:root[data-theme^='yeasoft'] .cats button.t-fav.on { background: var(--ys-teal); border-color: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .group-head button { background: var(--surface); border-radius: 8px; }
+/* Product tiles become surface cards; the category colour stays as the top edge. */
+:root[data-theme^='yeasoft'] .tile { background: var(--surface); color: var(--text); border-radius: 12px; border-top: 5px solid var(--cat);
+  box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .tile span { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+:root[data-theme^='yeasoft'] .tile em { background: var(--hold); color: #1e293b; }
+
+/* ---------- Order (ticket) ---------- */
+:root[data-theme^='yeasoft'] .order { border-radius: 12px; border: 1px solid var(--paper-line); box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .lines li.sel { background: var(--yx-select); border-radius: 8px; }
+:root[data-theme^='yeasoft'] .lines .a,
+:root[data-theme^='yeasoft'] .totals { font-variant-numeric: tabular-nums; }
+:root[data-theme^='yeasoft'] .lines .qty { background: var(--yx-plain); color: var(--ink); border-radius: 8px; }
+:root[data-theme^='yeasoft'] .lines .s { background: var(--yx-plain); color: var(--ink-dim); }
+:root[data-theme^='yeasoft'] .lines .s-draft { background: var(--yx-warn-bg); color: var(--yx-warn-fg); }
+:root[data-theme^='yeasoft'] .lines .s-preparing { background: var(--yx-purple-bg); color: var(--yx-purple-fg); }
+:root[data-theme^='yeasoft'] .lines .s-ready { background: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .lines .s-served { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .stepper button { border-radius: 8px; }
+:root[data-theme^='yeasoft'] .stepper button[data-dec] { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .stepper button[data-inc] { background: var(--ys-teal); border-color: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .totals .mpesa-wait { color: var(--yx-warn-fg); }
+
+:root[data-theme^='yeasoft'] .actions button { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); border-radius: 8px; }
+:root[data-theme^='yeasoft'] .actions .a-pay { background: #16a34a; border-color: #16a34a; color: #fff; }
+:root[data-theme^='yeasoft'] .actions .a-hold { background: #eab308; border-color: #eab308; color: #1e293b; }
+:root[data-theme^='yeasoft'] .actions .a-send { background: #9333ea; border-color: #9333ea; color: #fff; }
+:root[data-theme^='yeasoft'] .actions .a-bill { background: var(--info); border-color: var(--info); color: var(--info-ink); }
+:root[data-theme^='yeasoft'] .actions .tenders button { background: var(--surface); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .actions .tenders button[data-act='room'] { background: #2563eb; border-color: #2563eb; color: #fff; }
+:root[data-theme^='yeasoft'] .more { border-radius: 8px; }
+:root[data-theme^='yeasoft'] .more-grid button { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .more-grid button[data-act='discount'] { box-shadow: inset 4px 0 0 #f97316; }
+:root[data-theme^='yeasoft'] .more-grid button.danger { background: var(--yx-red-bg); border-color: #dc3545; color: var(--yx-red-fg); }
+
+/* ---------- Kitchen and bar tickets ---------- */
+:root[data-theme^='yeasoft'] .ticket { border-radius: 12px; box-shadow: var(--yx-shadow); border: 1px solid var(--paper-line); border-top-width: 8px; }
+:root[data-theme^='yeasoft'] .ticket footer button { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .ticket footer button.primary { background: #16a34a; border-color: #16a34a; color: #fff; }
+:root[data-theme^='yeasoft'] .ticket.st-new { border-top-color: #2563eb; }
+:root[data-theme^='yeasoft'] .ticket.st-preparing { border-top-color: #9333ea; }
+:root[data-theme^='yeasoft'] .ticket.st-ready { border-top-color: #16a34a; }
+:root[data-theme^='yeasoft'] .ticket.cancellation { border-top-color: #dc3545; }
+:root[data-theme^='yeasoft'] .ticket .cancel { color: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .ticket small.note { color: var(--yx-warn-fg); }
+:root[data-theme^='yeasoft'] .ticket .pstat.ok { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .ticket .pstat.wait { background: var(--yx-warn-bg); color: var(--yx-warn-fg); }
+:root[data-theme^='yeasoft'] .ticket .pstat.bad { background: var(--yx-red-bg); color: var(--yx-red-fg); }
+
+/* ---------- Dialogs ---------- */
+:root[data-theme^='yeasoft'] .modal-wrap { background: rgb(11 23 38 / 70%); }
+:root[data-theme^='yeasoft'] .modal { border-radius: 12px; border: 1px solid var(--paper-line); }
+:root[data-theme^='yeasoft'] .modal input,
+:root[data-theme^='yeasoft'] .modal select,
+:root[data-theme^='yeasoft'] .modal textarea { background: var(--surface-2); color: var(--ink); border-color: var(--line-dark); }
+:root[data-theme='yeasoft-light'] .modal input,
+:root[data-theme='yeasoft-light'] .modal select,
+:root[data-theme='yeasoft-light'] .modal textarea { background: #fff; }
+:root[data-theme^='yeasoft'] .modal button { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .modal button.primary { background: var(--ys-teal); border-color: var(--ys-teal); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .modal button.danger { background: #dc3545; border-color: #dc3545; color: #fff; }
+:root[data-theme^='yeasoft'] .modal button.ghost,
+:root[data-theme^='yeasoft'] .modal button.link { background: transparent; border-color: transparent; color: var(--yx-link); }
+:root[data-theme^='yeasoft'] .big-number.ok { color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .pin-pad button { background: var(--yx-plain); border-color: var(--yx-plain-line); color: var(--ink); }
+:root[data-theme^='yeasoft'] .toast { border-radius: 12px; }
+:root[data-theme='yeasoft-light'] .toast:not(.ok):not(.error) { background: #1e293b; }
+:root[data-theme^='yeasoft'] .idle-banner { background: var(--hold); color: #1e293b; border-radius: 12px; }
+:root[data-theme^='yeasoft'] .print-alert { border-radius: 12px; }
+:root[data-theme^='yeasoft'] .till-recent button.chip { background: var(--yx-select); color: var(--text); }

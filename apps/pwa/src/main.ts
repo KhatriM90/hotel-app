@@ -5,15 +5,22 @@ import { canManageDevices, IdleGuard, registerTablet, setMyPin, showPinLogin } f
 import { esc, showError, toast } from './ui';
 import { WaiterApp } from './waiter';
 import './style.css';
+import './themes.css';
+import { applyTheme, savedTheme, THEMES, type ThemeId } from './themes';
+
+applyTheme(savedTheme(), false);
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
-  <header class="top"><img src="/pwa/brand/yeastay-logo-white.svg" alt="YeaStay" /><span class="spacer"></span><span id="who"></span><span class="clock" id="clock"></span></header>
+  <header class="top"><img src="/pwa/brand/yeastay-logo-white.svg" alt="YeaStay" /><span class="spacer"></span><span id="who"></span><select id="theme" class="theme-pick" aria-label="Theme" title="Screen theme on this tablet">${THEMES.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select><span class="clock" id="clock"></span></header>
   <div class="status checking" role="status" aria-live="polite" id="status"></div>
   <main id="main"></main>`;
 const main = document.getElementById('main')!;
 const who = document.getElementById('who')!;
 const clock = document.getElementById('clock')!;
+const themePick = document.getElementById('theme') as HTMLSelectElement;
+themePick.value = savedTheme();
+themePick.addEventListener('change', () => applyTheme(themePick.value as ThemeId));
 function tick() {
   const now = new Date();
   clock.innerHTML = `${now.toLocaleDateString('en-KE', { weekday: 'short', day: 'numeric', month: 'short' })}<b>${now.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}</b>`;
