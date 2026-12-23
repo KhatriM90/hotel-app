@@ -82,7 +82,9 @@ export class OutboxService {
             WHERE target = 'SAP'
               AND ((status IN ('pending', 'failed') AND next_attempt_at <= now())
                 OR (status = 'claimed' AND claim_expires_at < now()))
-            ORDER BY created_at
+            -- A sale's invoice and receipts are written in one transaction and share created_at:
+            -- event_type puts the invoice (AR_INVOICE) before the receipt that is applied to it.
+            ORDER BY created_at, event_type, external_ref
             LIMIT $2
             FOR UPDATE SKIP LOCKED
          ), updated AS (
@@ -95,7 +97,7 @@ export class OutboxService {
            json_build_object('code', p.code, 'sapBranchId', p.sap_branch_id,
                              'sapDimension1', p.sap_dimension1) AS property
          )
-         SELECT * FROM updated ORDER BY "createdAt"`,
+         SELECT * FROM updated ORDER BY "createdAt", "eventType", "externalRef"`,
         [workerId, limit, leaseSeconds],
       );
       return rows;
