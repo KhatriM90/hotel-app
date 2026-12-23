@@ -9,6 +9,7 @@ import { FoliosService } from '../frontoffice/folios.service';
 import { PosSettlementService } from '../pos/settlement.service';
 import { maskPhone, normalisePhone, parseC2bConfirmation } from './daraja.client';
 import { MpesaService } from './mpesa.service';
+import { maskTillCode, seesFullTillCodes } from './till-codes';
 
 interface C2bRow {
   id: string;
@@ -97,7 +98,8 @@ export class MpesaC2bService {
         ),
       this.scope(propertyId),
     );
-    return rows.map((r) => ({ ...r, phone: typeof r.phone === "string" && /^\d{12}$/.test(r.phone) ? maskPhone(r.phone) : null }));
+    const full = seesFullTillCodes();
+    return rows.map((r) => ({ ...r, code: full ? r.code : maskTillCode(r.code as string), phone: typeof r.phone === "string" && /^\d{12}$/.test(r.phone) ? maskPhone(r.phone) : null }));
   }
 
   /**
@@ -105,8 +107,9 @@ export class MpesaC2bService {
    * already used (and where), or not received yet.
    */
   async lookup(propertyId: string, rawCode: string) {
-    const code = this.code(rawCode);
-    const row = await this.find(code);
+    const full = this.code(rawCode);
+    const code = this.shown(full);
+    const row = await this.find(full);
     if (!row || (row.propertyId && row.propertyId !== propertyId)) {
       return { code, status: 'not_received' as const, message: `${code} has not come in to this property's tills yet. Check the code, or wait a minute and check again.` };
     }
@@ -143,7 +146,7 @@ export class MpesaC2bService {
       await q.query('UPDATE mpesa_c2b_payments SET pos_payment_id = $2, claimed_by = $3, claimed_at = now() WHERE id = $1', [c.id, paymentId, this.actor()]);
       await this.audit.record({ action: 'mpesa.c2b_claim', entityType: 'pos_check', entityId: checkId, propertyId, newValues: { code, amount: c.amount } });
     }, this.scope(propertyId));
-    return { code, status: 'applied' as const };
+    return { code: this.shown(code), status: 'applied' as const };
   }
 
   /** Applies a received payment to a guest folio (deposit before arrival). */
@@ -161,7 +164,12 @@ export class MpesaC2bService {
       await q.query('UPDATE mpesa_c2b_payments SET folio_payment_id = $2, claimed_by = $3, claimed_at = now() WHERE id = $1', [c.id, paymentId, this.actor()]);
       await this.audit.record({ action: 'mpesa.c2b_claim', entityType: 'folio', entityId: folio.id, propertyId, newValues: { code, amount: c.amount } });
     }, this.scope(propertyId));
-    return { code, status: 'applied' as const };
+    return { code: this.shown(code), status: 'applied' as const };
+  }
+
+  /** The code as this member of staff may see it in an answer. */
+  private shown(code: string): string {
+    return seesFullTillCodes() ? code : maskTillCode(code);
   }
 
   private code(raw: string): string {
@@ -209,7 +217,7 @@ export class MpesaC2bService {
       [id],
     );
     if (!rows[0]) throw new NotFoundException('M-PESA payment not found at this property');
-    if (rows[0].claimedAt) throw conflict(`${rows[0].transId} is already recorded`, 'code_used');
+    if (rows[0].claimedAt) throw conflict(`${this.shown(rows[0].transId)} is already recorded`, 'code_used');
     return rows[0];
   }
 
@@ -217,8 +225,8 @@ export class MpesaC2bService {
     try {
       return await withSavepoint(q, 'c2b_apply', fn);
     } catch (err) {
-      if (isPgError(err, '23505')) throw conflict(`${code} is already recorded`, 'code_used');
-      if (err instanceof HttpException && (err.getResponse() as { error?: string })?.error === 'duplicate_payment') throw conflict(`${code} is already recorded`, 'code_used');
+      if (isPgError(err, '23505')) throw conflict(`${this.shown(code)} is already recorded`, 'code_used');
+      if (err instanceof HttpException && (err.getResponse() as { error?: string })?.error === 'duplicate_payment') throw conflict(`${this.shown(code)} is already recorded`, 'code_used');
       throw err;
     }
   }
