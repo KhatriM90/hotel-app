@@ -529,9 +529,14 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
       expect(no.body.status).toBe('not_received');
       await api('k1.waiter').get(`${K1}/mpesa/received/bad`).expect(400);
       const yes = await api('k1.waiter').get(`${K1}/mpesa/received/tlk1b2c3d4`).expect(200);
-      expect(yes.body).toMatchObject({ code: 'TLK1B2C3D4', status: 'available', amount: '1.00', firstName: 'JOHN', tillName: 'Cocktail' });
+      // Waiters see only the last 4 characters of a till payment's code (Manish, 23 Dec 2026).
+      expect(yes.body).toMatchObject({ code: '••••C3D4', status: 'available', amount: '1.00', firstName: 'JOHN', tillName: 'Cocktail' });
       const recent = await api('k1.waiter').get(`${K1}/mpesa/received?outletCode=K1-COCKTAIL`).expect(200);
-      expect(recent.body[0]).toMatchObject({ code: 'TLK1B2C3D4', amount: '1.00', thisOutlet: true, phone: '2547****4149' });
+      expect(recent.body[0]).toMatchObject({ code: '••••C3D4', amount: '1.00', thisOutlet: true, phone: '2547****4149' });
+      expect(JSON.stringify(recent.body)).not.toContain('TLK1B2C3D4');
+      // Cashiers and managers, who confirm payments, see the whole code.
+      expect((await api('k1.manager').get(`${K1}/mpesa/received?outletCode=K1-COCKTAIL`).expect(200)).body[0].code).toBe('TLK1B2C3D4');
+      expect((await api('k1.manager').get(`${K1}/mpesa/received/TLK1B2C3D4`).expect(200)).body.code).toBe('TLK1B2C3D4');
       // Another property's staff cannot see it.
       expect((await api('sw.reception').get('/api/properties/SW/mpesa/folio-received/TLK1B2C3D4').expect(200)).body.status).toBe('not_received');
     });
@@ -542,10 +547,14 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
       await confirm({ code, amount: check.totals.total, to: '5000002', name: 'MARY' }).expect(200);
       await api('km.manager').post(`/api/properties/KM/mpesa/checks/${check.id}/claim`, { code }).expect(409); // the code is not KM's to see
       const ok = await api('k1.bartender').post(`${K1}/mpesa/checks/${check.id}/claim`, { code: code.toLowerCase() }).expect(200);
-      expect(ok.body).toEqual({ code, status: 'applied' });
+      expect(ok.body).toEqual({ code: '••••C3D4', status: 'applied' });
       const after = (await api('k1.bartender').get(`${K1}/pos/checks/${check.id}`).expect(200)).body;
       expect(after.status).toBe('closed');
-      expect(after.payments).toEqual([expect.objectContaining({ tender: 'mpesa', reference: code, status: 'confirmed', amount: check.totals.total })]);
+      expect(after.payments).toEqual([expect.objectContaining({ tender: 'mpesa', reference: '••••C3D4', status: 'confirmed', amount: check.totals.total })]);
+      const asManager = (await api('k1.manager').get(`${K1}/pos/checks/${check.id}`).expect(200)).body;
+      expect(asManager.payments[0].reference).toBe(code);
+      const sales = (await api('k1.bartender').get(`${K1}/pos/outlets/K1-COCKTAIL/my-sales`).expect(200)).body;
+      expect(sales.bills.find((b: { number: string }) => b.number === check.number).mpesaCodes).toBe('••••C3D4');
 
       // The same code cannot pay a second bill, and says where it went.
       const other = await sodaCheck('1');
@@ -553,7 +562,8 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
       expect(again.body.error).toBe('code_used');
       const look = (await api('k1.waiter').get(`${K1}/mpesa/received/${code}`).expect(200)).body;
       expect(look).toMatchObject({ status: 'used', usedOn: check.number });
-      const recent = await api('k1.waiter').get(`${K1}/mpesa/received`).expect(200);
+      expect(look.message).not.toContain(code);
+      const recent = await api('k1.manager').get(`${K1}/mpesa/received`).expect(200);
       expect(recent.body.map((r: { code: string }) => r.code)).not.toContain(code);
 
       const owner = await ownerClient();
@@ -582,7 +592,7 @@ describe('M-PESA Express / STK push (INT-01, BIL-04, AT-03, AT-15)', () => {
     it('a code already recorded by a prompt shows as used when its confirmation also arrives', async () => {
       await confirm({ code: 'TLA1B2C3D4', amount: '1.00', to: '600200' }).expect(200);
       expect((await api('k1.waiter').get(`${K1}/mpesa/received/TLA1B2C3D4`).expect(200)).body.status).toBe('used');
-      expect((await api('k1.waiter').get(`${K1}/mpesa/received`).expect(200)).body.map((r: { code: string }) => r.code)).not.toContain('TLA1B2C3D4');
+      expect((await api('k1.manager').get(`${K1}/mpesa/received`).expect(200)).body.map((r: { code: string }) => r.code)).not.toContain('TLA1B2C3D4');
     });
 
     it('a payment to a number with no till here can be applied by reception to a folio, which then owns it', async () => {

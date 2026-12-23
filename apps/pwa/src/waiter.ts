@@ -926,10 +926,12 @@ export class WaiterApp {
             const box = f.querySelector<HTMLElement>('[data-for=recent]')!;
             this.tillPayments()
               .then((rows) => {
+                // Waiters get only the last 4 characters of each code: they type the full code from the guest's SMS.
+                const masked = rows.some((r) => r.code.startsWith('•'));
                 box.innerHTML = rows.length
-                  ? `<p class="muted">Paid to the till, not on a bill yet (tap to use):</p>${rows
+                  ? `<p class="muted">Paid to the till, not on a bill yet${masked ? ". Type the full code from the guest's SMS" : ' (tap to use)'}:</p>${rows
                       .slice(0, 8)
-                      .map((r) => `<button type="button" class="chip" data-code="${esc(r.code)}">${esc(r.code)} · KSh ${kes(r.amount ?? '0')}${r.firstName ? ` · ${esc(r.firstName)}` : ''}${r.paidAt ? ` · ${esc(clock(r.paidAt))}` : ''}</button>`)
+                      .map((r) => `<button type="button" class="chip" ${r.code.startsWith('•') ? 'disabled' : `data-code="${esc(r.code)}"`}>${esc(r.code)} · KSh ${kes(r.amount ?? '0')}${r.firstName ? ` · ${esc(r.firstName)}` : ''}${r.paidAt ? ` · ${esc(clock(r.paidAt))}` : ''}</button>`)
                       .join('')}`
                   : '<p class="muted">No payments to the till in the last 12 hours that are not on a bill yet.</p>';
                 box.querySelectorAll<HTMLButtonElement>('[data-code]').forEach((b) =>
@@ -1021,14 +1023,15 @@ export class WaiterApp {
     const ok = await modal(
       'M-PESA received ✓',
       `<p class="big-number ok">KSh ${kes(look.amount ?? '0')}</p>
-       <p><strong>${esc(code)}</strong>${look.firstName ? ` from ${esc(look.firstName)}` : ''}${look.paidAt ? ` at ${esc(clock(look.paidAt))}` : ''}${look.tillName ? ` · ${esc(look.tillName)}` : ''}</p>
+       <p><strong>${esc(look.code)}</strong>${look.firstName ? ` from ${esc(look.firstName)}` : ''}${look.paidAt ? ` at ${esc(clock(look.paidAt))}` : ''}${look.tillName ? ` · ${esc(look.tillName)}` : ''}</p>
        <p>${short ? `KSh ${kes((due - amount).toFixed(2))} will still be due on ${esc(c.number)}.` : amount > due ? `More than the KSh ${kes(c.totals.balance)} due: a manager must handle this.` : `Pays ${esc(c.number)} in full.`}</p>`,
       { submit: amount > due ? '' : `Put on ${c.number}` },
     );
     if (!ok) return;
     await api.post(`${base}/checks/${c.id}/claim`, { code });
     this.check = await api.get<Check>(`${this.pos}/checks/${c.id}`);
-    toast(this.check.status === 'closed' ? `M-PESA ${code} recorded. Bill closed` : `M-PESA ${code} recorded. ${kes(this.check.totals.balance)} still due`, 'ok');
+    const shown = look.code;
+    toast(this.check.status === 'closed' ? `M-PESA ${shown} recorded. Bill closed` : `M-PESA ${shown} recorded. ${kes(this.check.totals.balance)} still due`, 'ok');
     this.renderCheck();
   }
 

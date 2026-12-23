@@ -18,6 +18,7 @@ import { actorId, event, inclusiveTaxes, localNow, outletByCode, outletById, Pos
 import { PosDaysService } from './days.service';
 import { PosMenuService } from './menu.service';
 import { PosPrintingService } from './printing.service';
+import { posReferenceSql } from '../payments/till-codes';
 
 export interface LockedCheck {
   id: string;
@@ -190,7 +191,7 @@ export class PosChecksService {
       [checkId],
     );
     const { rows: payments } = await q.query(
-      `SELECT p.id, p.tender, p.amount, p.tendered, (p.tendered - p.amount)::numeric(18,2) AS change, p.reference, p.status,
+      `SELECT p.id, p.tender, p.amount, p.tendered, (p.tendered - p.amount)::numeric(18,2) AS change, ${posReferenceSql()} AS reference, p.status,
               p.received_at AS "receivedAt", u.display_name AS "receivedBy", p.failed_reason AS "failedReason",
               coalesce((SELECT sum(r.amount) FROM pos_refunds r WHERE r.payment_id = p.id), 0)::numeric(18,2)::text AS refunded
          FROM pos_payments p LEFT JOIN users u ON u.id = p.received_by WHERE p.check_id = $1 ORDER BY p.received_at`,

@@ -8,6 +8,7 @@ import { ApprovalInputT, conflict } from '../frontoffice/common';
 import { NumberingService } from '../numbering/numbering.service';
 import { actorId, outletByCode, SAP_STATUS_SQL } from './common';
 import { PosDaysService } from './days.service';
+import { posReferenceSql } from '../payments/till-codes';
 
 export interface CashMovementInput {
   kind: 'paid_in' | 'paid_out' | 'drop';
@@ -147,7 +148,7 @@ export class PosShiftsService {
       const args = [outlet.id, actorId(), shift ? shift.openedAt : day.date];
       const { rows: bills } = await q.query<{ total: string }>(
         `SELECT c.id, c.number, c.settlement, c.closed_at AS "closedAt", tot.total::text AS total, ${SAP_STATUS_SQL},
-                (SELECT string_agg(p.reference, ', ' ORDER BY p.received_at) FROM pos_payments p
+                (SELECT string_agg(${posReferenceSql()}, ', ' ORDER BY p.received_at) FROM pos_payments p
                   WHERE p.check_id = c.id AND p.tender = 'mpesa' AND p.status = 'confirmed') AS "mpesaCodes"
            FROM pos_checks c JOIN pos_check_totals tot ON tot.check_id = c.id
           WHERE c.outlet_id = $1 AND c.closed_by = $2 AND c.status = 'closed' AND ${where} ORDER BY c.closed_at DESC`,
