@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { hasPermission, nightsBetween, Permission } from '@hotel/shared';
 import { api, ApiError, Me, OutboxEvent, Outlet, Property } from './api';
+import { applyTheme, savedTheme, THEMES, ThemeId } from './themes';
 import { Session, SessionContext } from './ui';
 import { AgentsPage } from './frontdesk/Agents';
 import { CalendarPage } from './frontdesk/Calendar';
@@ -26,6 +27,27 @@ function BusinessDateBadge({ property }: { property: Property }) {
     <span className="ys-user ys-overdue" title={`Today's business date is ${property.expectedBusinessDate}. Close the day on the Front desk page.`}>
       Business date {property.currentBusinessDate} · {behind} day{behind > 1 ? 's' : ''} behind
     </span>
+  );
+}
+
+/** Screen theme for this computer: colours and type only (Yeasoft UI spec, Dec 2026). */
+function ThemePicker() {
+  const [theme, setTheme] = useState<ThemeId>(savedTheme);
+  return (
+    <select
+      aria-label="Theme"
+      title="Screen theme on this computer"
+      value={theme}
+      onChange={(e) => {
+        const id = e.target.value as ThemeId;
+        applyTheme(id);
+        setTheme(id);
+      }}
+    >
+      {THEMES.map((t) => (
+        <option key={t.id} value={t.id}>{t.label}</option>
+      ))}
+    </select>
   );
 }
 
@@ -103,6 +125,9 @@ function Login({ onLogin }: { onLogin: (me: Me) => void }) {
         <button className="ys-btn" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        <div className="ys-login-theme">
+          <ThemePicker />
+        </div>
       </form>
     </div>
   );
@@ -273,6 +298,7 @@ export function App() {
           </select>
         )}
         {property && <BusinessDateBadge property={property} />}
+        <ThemePicker />
         <span className="ys-user">{me.displayName}</span>
         <a className="ys-user ys-link" href="/pwa/">Tablet app (POS, kitchen)</a>
         <button className="ys-btn" onClick={() => { api.logout(); setMe(null); }}>Sign out</button>

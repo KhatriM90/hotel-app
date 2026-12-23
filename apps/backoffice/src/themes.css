@@ -1,0 +1,301 @@
+/*
+ * Yeasoft themes (light and dark) for the back office, from the Yeasoft Hotel
+ * PMS & POS UI spec (Dec 2026). They change colours, type, corners and shadows
+ * only; layouts and behaviour stay as in theme.css. The original YeaStay look
+ * is untouched: every rule here sits under :root[data-theme^='yeasoft'].
+ *
+ * Status colours follow the spec: available #16A34A, occupied #DC3545,
+ * reserved #2563EB, out of order #475569, dirty #F97316, cleaning #9333EA,
+ * expected arrival #06B6D4, checkout due #EAB308, overstay #DB2777. Each is a
+ * marker (edge, dot) beside a readable label; tint text uses a darker (light
+ * theme) or lighter (dark theme) shade to keep 4.5:1 contrast.
+ */
+
+/* Theme picker on the sign-in card, all themes. */
+.ys-login-theme { margin-top: 16px; display: flex; justify-content: center; }
+.ys-login-theme select { font: inherit; font-size: 14px; padding: 6px 10px; min-height: 36px; border-radius: 8px; border: 1px solid var(--ys-border); background: var(--ys-surface); color: var(--ys-night); }
+
+/* ---------- Tokens ---------- */
+:root[data-theme='yeasoft-light'] {
+  --ys-teal: #006f65;        /* Primary: white text */
+  --ys-teal-600: #005a52;
+  --ys-teal-050: #e3f2fd;    /* Selection */
+  --ys-night: #1e293b;       /* Text */
+  --ys-amber: #eab308;       /* Warnings only (checkout due / hold) */
+  --ys-slate: #475569;
+  --ys-mist: #cbd5e1;        /* Secondary text on navy */
+  --ys-bg: #f3f6f9;          /* Canvas */
+  --ys-surface: #ffffff;
+  --ys-border: #dbe3ec;
+  --ys-danger: #c82333;
+  --ys-ok: #15803d;
+
+  --yx-nav: #102a43;
+  --yx-nav-text: #ffffff;
+  --yx-nav-dim: #cbd5e1;
+  --yx-accent: #00897b;
+  --yx-on-primary: #ffffff;
+  --yx-link: #006f65;
+  --yx-focus: #00897b;
+  --yx-input: #ffffff;
+  --yx-subtle: #f8fafc;      /* Table stripes, filter bars */
+  --yx-shadow: 0 1px 2px rgba(16, 42, 67, .06), 0 2px 6px rgba(16, 42, 67, .06);
+  --yx-shadow-hover: 0 4px 16px rgba(16, 42, 67, .12);
+  --yx-backdrop: rgba(16, 42, 67, .55);
+  --yx-vip: #c5a059;
+
+  --yx-ok-bg: #dcfce7;   --yx-ok-fg: #166534;
+  --yx-red-bg: #fee2e2;  --yx-red-fg: #b91c1c;
+  --yx-blue-bg: #dbeafe; --yx-blue-fg: #1d4ed8;
+  --yx-slate-bg: #e2e8f0; --yx-slate-fg: #334155;
+  --yx-orange-bg: #ffedd5; --yx-orange-fg: #c2410c;
+  --yx-purple-bg: #f3e8ff; --yx-purple-fg: #7e22ce;
+  --yx-cyan-bg: #cffafe; --yx-cyan-fg: #0e7490;
+  --yx-yellow-bg: #fef9c3; --yx-yellow-fg: #854d0e;
+  --yx-pink-bg: #fce7f3; --yx-pink-fg: #be185d;
+  --yx-grey-bg: #f1f5f9; --yx-grey-fg: #475569;
+}
+
+:root[data-theme='yeasoft-dark'] {
+  --ys-teal: #5eead4;        /* Primary: navy text */
+  --ys-teal-600: #2dd4bf;
+  --ys-teal-050: #173d56;    /* Selection */
+  --ys-night: #f8fafc;       /* Text */
+  --ys-amber: #eab308;
+  --ys-slate: #a3b1c2;
+  --ys-mist: #cbd5e1;
+  --ys-bg: #0b1726;          /* Canvas */
+  --ys-surface: #1e293b;
+  --ys-border: #334155;
+  --ys-danger: #f87171;
+  --ys-ok: #4ade80;
+
+  --yx-nav: #102a43;
+  --yx-nav-text: #ffffff;
+  --yx-nav-dim: #cbd5e1;
+  --yx-accent: #5eead4;
+  --yx-on-primary: #102a43;
+  --yx-link: #5eead4;
+  --yx-focus: #5eead4;
+  --yx-input: #0f1d30;
+  --yx-subtle: #182334;
+  --yx-shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .25);
+  --yx-shadow-hover: 0 4px 18px rgba(0, 0, 0, .45);
+  --yx-backdrop: rgba(2, 8, 16, .7);
+  --yx-vip: #c5a059;
+
+  --yx-ok-bg: rgba(22, 163, 74, .2);    --yx-ok-fg: #86efac;
+  --yx-red-bg: rgba(220, 53, 69, .22);  --yx-red-fg: #fca5a5;
+  --yx-blue-bg: rgba(37, 99, 235, .25); --yx-blue-fg: #93c5fd;
+  --yx-slate-bg: rgba(71, 85, 105, .45); --yx-slate-fg: #e2e8f0;
+  --yx-orange-bg: rgba(249, 115, 22, .2); --yx-orange-fg: #fdba74;
+  --yx-purple-bg: rgba(147, 51, 234, .25); --yx-purple-fg: #d8b4fe;
+  --yx-cyan-bg: rgba(6, 182, 212, .2); --yx-cyan-fg: #67e8f9;
+  --yx-yellow-bg: rgba(234, 179, 8, .2); --yx-yellow-fg: #fde047;
+  --yx-pink-bg: rgba(219, 39, 119, .22); --yx-pink-fg: #f9a8d4;
+  --yx-grey-bg: rgba(148, 163, 184, .14); --yx-grey-fg: #cbd5e1;
+}
+
+:root[data-theme^='yeasoft'] {
+  --ys-font-heading: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --ys-font-body: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --ys-radius: 12px;
+}
+
+/* ---------- Type: 28 / 20 / 16, tables 14, tabular amounts ---------- */
+:root[data-theme^='yeasoft'] body { font-size: 16px; line-height: 1.45; }
+:root[data-theme^='yeasoft'] h1 { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
+:root[data-theme^='yeasoft'] h2 { font-size: 20px; font-weight: 600; }
+:root[data-theme^='yeasoft'] h3 { font-weight: 600; }
+:root[data-theme^='yeasoft'] .ys-section h2 { font-size: 20px; }
+:root[data-theme^='yeasoft'] .ys-table th,
+:root[data-theme^='yeasoft'] .ys-table td { font-size: 14px; }
+:root[data-theme^='yeasoft'] .ys-table th { text-transform: none; letter-spacing: 0; font-size: 14px; }
+:root[data-theme^='yeasoft'] .ys-table,
+:root[data-theme^='yeasoft'] .ys-tile strong,
+:root[data-theme^='yeasoft'] .rd-stat strong,
+:root[data-theme^='yeasoft'] .ys-cal { font-variant-numeric: tabular-nums; }
+
+/* ---------- Header and 240 px navy sidebar ---------- */
+:root[data-theme^='yeasoft'] .ys-header { background: var(--yx-nav); border-bottom: 1px solid rgba(255, 255, 255, .08); color: #fff; }
+:root[data-theme^='yeasoft'] .ys-header select { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .25); color: #fff; }
+:root[data-theme^='yeasoft'] .ys-header select option { background: var(--yx-nav); color: #fff; }
+:root[data-theme^='yeasoft'] .ys-header .ys-btn { background: rgba(255, 255, 255, .1); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+:root[data-theme^='yeasoft'] .ys-header .ys-btn:hover { background: rgba(255, 255, 255, .18); }
+:root[data-theme^='yeasoft'] .ys-user { color: var(--yx-nav-dim); }
+:root[data-theme^='yeasoft'] .ys-user.ys-overdue,
+:root[data-theme^='yeasoft'] .ys-header a.ys-link { color: #fde047; }
+
+:root[data-theme^='yeasoft'] .ys-layout { grid-template-columns: 240px minmax(0, 1fr); }
+:root[data-theme^='yeasoft'] .ys-nav { background: var(--yx-nav); padding: 16px 12px; }
+:root[data-theme^='yeasoft'] .ys-nav button { color: var(--yx-nav-text); border-radius: 8px; padding: 10px 14px; min-height: 40px; }
+:root[data-theme^='yeasoft'] .ys-nav button:hover { background: rgba(255, 255, 255, .07); }
+:root[data-theme='yeasoft-light'] .ys-nav button[aria-current='page'] { background: #006f65; color: #fff; box-shadow: inset 4px 0 0 #5eead4; font-weight: 600; }
+:root[data-theme='yeasoft-dark'] .ys-nav button[aria-current='page'] { background: #5eead4; color: #102a43; box-shadow: none; font-weight: 600; }
+:root[data-theme^='yeasoft'] .ys-main { padding: 24px; }
+
+/* ---------- Focus ---------- */
+:root[data-theme^='yeasoft'] .ys-btn:focus-visible,
+:root[data-theme^='yeasoft'] input:focus-visible,
+:root[data-theme^='yeasoft'] select:focus-visible,
+:root[data-theme^='yeasoft'] textarea:focus-visible,
+:root[data-theme^='yeasoft'] .ys-link:focus-visible,
+:root[data-theme^='yeasoft'] .ys-segmented button:focus-visible,
+:root[data-theme^='yeasoft'] .rd-cell:focus-visible,
+:root[data-theme^='yeasoft'] .rd-card:focus-visible { outline: 3px solid var(--yx-focus); outline-offset: 2px; }
+:root[data-theme^='yeasoft'] .ys-nav button:focus-visible { outline: 3px solid #5eead4; outline-offset: 1px; }
+
+/* ---------- Cards: 12 px radius, 16 px padding, subtle shadow ---------- */
+:root[data-theme^='yeasoft'] .ys-card,
+:root[data-theme^='yeasoft'] .ys-tile,
+:root[data-theme^='yeasoft'] .rd-stat,
+:root[data-theme^='yeasoft'] .ys-cal-wrap { border-color: var(--ys-border); box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .ys-card { padding: 16px; }
+:root[data-theme^='yeasoft'] .ys-report-card { box-shadow: inset 0 3px 0 var(--yx-accent), var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .ys-report-card.pack { box-shadow: inset 0 3px 0 var(--yx-vip), var(--yx-shadow); background: var(--ys-surface); }
+:root[data-theme^='yeasoft'] .ys-report-card h3 { color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .ys-tile strong { color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .ys-tile.alert { border-color: var(--ys-amber); box-shadow: inset 4px 0 0 var(--ys-amber), var(--yx-shadow); }
+
+/* ---------- Tables: fixed header, stripes, visible selected row ---------- */
+:root[data-theme^='yeasoft'] table.ys-table { background: var(--ys-surface); }
+:root[data-theme^='yeasoft'] .ys-table th { color: var(--ys-slate); background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .ys-table tbody tr:nth-child(even) td { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .ys-table tr.ys-click:hover td { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .ys-table tr[aria-selected='true'] td { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .ys-table tr.ys-reversed td { text-decoration-color: currentColor; }
+
+/* ---------- Buttons and inputs: 8 px corners ---------- */
+:root[data-theme^='yeasoft'] .ys-btn { background: var(--ys-teal); color: var(--yx-on-primary); border-radius: 8px; }
+:root[data-theme^='yeasoft'] .ys-btn:hover { background: var(--ys-teal-600); }
+:root[data-theme^='yeasoft'] .ys-btn.ghost { background: transparent; color: var(--yx-link); box-shadow: inset 0 0 0 1px var(--ys-border); }
+:root[data-theme^='yeasoft'] .ys-btn.ghost:hover { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .ys-btn.danger { background: #dc3545; color: #fff; }
+:root[data-theme^='yeasoft'] .ys-btn.danger:hover { background: #b02a37; }
+:root[data-theme^='yeasoft'] .ys-btn.danger.ghost { background: transparent; color: var(--ys-danger); box-shadow: inset 0 0 0 1px currentColor; }
+:root[data-theme^='yeasoft'] .ys-link { color: var(--yx-link); }
+
+:root[data-theme^='yeasoft'] .ys-field input,
+:root[data-theme^='yeasoft'] .ys-field select,
+:root[data-theme^='yeasoft'] .ys-field textarea,
+:root[data-theme^='yeasoft'] .ys-page-head select,
+:root[data-theme^='yeasoft'] .ys-table select,
+:root[data-theme^='yeasoft'] .ys-range input,
+:root[data-theme^='yeasoft'] .ys-report-filters select,
+:root[data-theme^='yeasoft'] .ys-login input,
+:root[data-theme^='yeasoft'] .ys-login-theme select,
+:root[data-theme^='yeasoft'] .ys-combo input { background: var(--yx-input); color: var(--ys-night); border-color: var(--ys-border); border-radius: 8px; font-size: 16px; }
+:root[data-theme^='yeasoft'] .ys-field input[readonly] { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .ys-check input { accent-color: var(--yx-accent); }
+:root[data-theme^='yeasoft'] .ys-form fieldset { border-radius: 12px; }
+:root[data-theme^='yeasoft'] fieldset.ys-approval { border-color: var(--ys-amber); background: var(--yx-yellow-bg); }
+:root[data-theme^='yeasoft'] .ys-results button { background: var(--ys-surface); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .ys-results button:hover,
+:root[data-theme^='yeasoft'] .ys-combo-list li.active,
+:root[data-theme^='yeasoft'] .ys-combo-list li:hover { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .ys-combo-list { box-shadow: var(--yx-shadow-hover); }
+
+:root[data-theme^='yeasoft'] .ys-segmented { border-radius: 8px; }
+:root[data-theme^='yeasoft'] .ys-segmented button { background: var(--ys-surface); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .ys-segmented button[aria-pressed='true'] { background: var(--ys-teal); color: var(--yx-on-primary); font-weight: 600; }
+
+/* ---------- Messages ---------- */
+:root[data-theme^='yeasoft'] .ys-error,
+:root[data-theme^='yeasoft'] .ys-req,
+:root[data-theme^='yeasoft'] .ys-tone-danger { color: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .ys-warn { background: var(--yx-yellow-bg); border-left-color: var(--ys-amber); color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .ys-warn-text,
+:root[data-theme^='yeasoft'] .ys-tone-warn,
+:root[data-theme^='yeasoft'] .rd-warn { color: var(--yx-yellow-fg); }
+:root[data-theme^='yeasoft'] .ys-ok { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .ys-tone-ok { color: var(--yx-ok-fg); }
+
+/* ---------- Badges ---------- */
+:root[data-theme^='yeasoft'] .ys-badge { background: var(--ys-teal-050); color: var(--yx-blue-fg); font-weight: 600; }
+:root[data-theme^='yeasoft'] .ys-badge.hq { background: var(--yx-vip); color: #1e293b; }
+:root[data-theme^='yeasoft'] .ys-badge.dead,
+:root[data-theme^='yeasoft'] .ys-badge.failed { background: var(--yx-red-bg); color: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.posted { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-clean,
+:root[data-theme^='yeasoft'] .ys-badge.st-inspected,
+:root[data-theme^='yeasoft'] .ys-badge.st-done,
+:root[data-theme^='yeasoft'] .ys-badge.st-open,
+:root[data-theme^='yeasoft'] .ys-badge.st-enabled { background: var(--yx-ok-bg); color: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-confirmed { background: var(--yx-blue-bg); color: var(--yx-blue-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-checked_in { background: var(--yx-red-bg); color: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-dirty { background: var(--yx-orange-bg); color: var(--yx-orange-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-in_progress { background: var(--yx-purple-bg); color: var(--yx-purple-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-blocked { background: var(--yx-slate-bg); color: var(--yx-slate-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-hold,
+:root[data-theme^='yeasoft'] .ys-badge.st-enquiry,
+:root[data-theme^='yeasoft'] .ys-badge.st-pending,
+:root[data-theme^='yeasoft'] .ys-badge.st-late,
+:root[data-theme^='yeasoft'] .ys-badge.st-high,
+:root[data-theme^='yeasoft'] .ys-badge.st-mixed { background: var(--yx-yellow-bg); color: var(--yx-yellow-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-cancelled,
+:root[data-theme^='yeasoft'] .ys-badge.st-no_show,
+:root[data-theme^='yeasoft'] .ys-badge.st-failed,
+:root[data-theme^='yeasoft'] .ys-badge.st-urgent { background: var(--yx-red-bg); color: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .ys-badge.st-checked_out,
+:root[data-theme^='yeasoft'] .ys-badge.st-closed,
+:root[data-theme^='yeasoft'] .ys-badge.st-low,
+:root[data-theme^='yeasoft'] .ys-badge.st-negotiated,
+:root[data-theme^='yeasoft'] .ys-badge.st-disabled { background: var(--yx-grey-bg); color: var(--yx-grey-fg); }
+
+/* ---------- Modals ---------- */
+:root[data-theme^='yeasoft'] .ys-modal-backdrop { background: var(--yx-backdrop); }
+:root[data-theme^='yeasoft'] .ys-modal { border-radius: 12px; color: var(--ys-night); }
+
+/* ---------- Sign-in ---------- */
+:root[data-theme^='yeasoft'] .ys-login { background: var(--yx-nav); }
+:root[data-theme^='yeasoft'] .ys-login form { border-radius: 12px; box-shadow: 0 20px 50px rgba(0, 0, 0, .3); color: var(--ys-night); }
+:root[data-theme='yeasoft-dark'] .ys-login .logo { content: url('/brand/yeastay-logo-tagline-white.svg'); }
+
+/* ---------- Availability calendar ---------- */
+:root[data-theme^='yeasoft'] .ys-cal thead th { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .ys-cal thead th.today { background: var(--ys-teal); color: var(--yx-on-primary); }
+:root[data-theme^='yeasoft'] .ys-cal thead th.today span { color: inherit; opacity: .8; }
+:root[data-theme^='yeasoft'] .ys-cal-type td { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .cell.free { background: var(--ys-surface); }
+:root[data-theme^='yeasoft'] .cell.free:hover { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .cell.reserved { background: var(--yx-blue-bg); color: var(--yx-blue-fg); box-shadow: inset 3px 0 0 #2563eb; }
+:root[data-theme^='yeasoft'] .cell.hold { background: var(--yx-yellow-bg); color: var(--yx-yellow-fg); box-shadow: inset 3px 0 0 #eab308; }
+:root[data-theme^='yeasoft'] .cell.occupied { background: var(--yx-red-bg); color: var(--yx-red-fg); box-shadow: inset 3px 0 0 #dc3545; }
+:root[data-theme^='yeasoft'] .cell.departed { background: var(--yx-grey-bg); color: var(--yx-grey-fg); }
+:root[data-theme^='yeasoft'] .cell.blocked { background: var(--yx-slate-bg); color: var(--yx-slate-fg); box-shadow: inset 3px 0 0 #475569; }
+:root[data-theme^='yeasoft'] .cell.arrival { border-left: 3px solid #06b6d4; }
+
+/* ---------- Room dashboard ---------- */
+:root[data-theme^='yeasoft'] .rd-available { --c: #16a34a; --bg: var(--yx-ok-bg); --fg: var(--yx-ok-fg); }
+:root[data-theme^='yeasoft'] .rd-reserved  { --c: #2563eb; --bg: var(--yx-blue-bg); --fg: var(--yx-blue-fg); }
+:root[data-theme^='yeasoft'] .rd-hold      { --c: #60a5fa; --bg: var(--yx-blue-bg); --fg: var(--yx-blue-fg); }
+:root[data-theme^='yeasoft'] .rd-occupied  { --c: #dc3545; --bg: var(--yx-red-bg); --fg: var(--yx-red-fg); }
+:root[data-theme^='yeasoft'] .rd-departed  { --c: #94a3b8; --bg: var(--yx-grey-bg); --fg: var(--yx-grey-fg); }
+:root[data-theme^='yeasoft'] .rd-blocked   { --c: #475569; --bg: var(--yx-slate-bg); --fg: var(--yx-slate-fg); }
+:root[data-theme^='yeasoft'] .rd-attention { --c: #f97316; --bg: var(--yx-orange-bg); --fg: var(--yx-orange-fg); }
+:root[data-theme^='yeasoft'] .rd-cell.rd-hold { background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(37, 99, 235, .12) 6px 12px); }
+:root[data-theme^='yeasoft'] .rd-stat { border-top: 0; border-left: 4px solid var(--c, var(--yx-accent)); border-radius: 12px; padding: 16px; }
+:root[data-theme^='yeasoft'] .rd-stat strong { font-weight: 700; color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .rd-filters { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .rd-timeline th,
+:root[data-theme^='yeasoft'] .rd-timeline td { border-bottom-color: var(--ys-border); border-right-color: var(--ys-border); }
+:root[data-theme^='yeasoft'] .rd-timeline thead th { background: var(--yx-subtle); }
+:root[data-theme^='yeasoft'] .rd-timeline thead th.today { background: var(--ys-teal); color: var(--yx-on-primary); }
+:root[data-theme^='yeasoft'] .rd-timeline td.today { background: var(--ys-teal-050); }
+:root[data-theme^='yeasoft'] .rd-room { color: var(--ys-night); }
+:root[data-theme^='yeasoft'] .rd-card { border-top: 0; border-left: 4px solid var(--c); border-radius: 12px; padding: 16px; box-shadow: var(--yx-shadow); }
+:root[data-theme^='yeasoft'] .rd-card:hover { box-shadow: var(--yx-shadow-hover); }
+:root[data-theme^='yeasoft'] .rd-card-head b { font-weight: 700; }
+:root[data-theme^='yeasoft'] .rd-badge { border-radius: 999px; padding: 3px 10px; }
+:root[data-theme^='yeasoft'] .rd-hk { background: var(--yx-ok-bg); color: var(--yx-ok-fg); border-radius: 999px; padding: 1px 8px; }
+:root[data-theme^='yeasoft'] .rd-hk-dirty { background: var(--yx-orange-bg); color: var(--yx-orange-fg); }
+:root[data-theme^='yeasoft'] .rd-hk-in_progress { background: var(--yx-purple-bg); color: var(--yx-purple-fg); }
+
+/* ---------- Door locks ---------- */
+:root[data-theme^='yeasoft'] .ys-keycards { border-top-color: var(--ys-border); }
+:root[data-theme^='yeasoft'] .ys-token pre { background: #0b1726; }
+
+@media (max-width: 760px) {
+  :root[data-theme^='yeasoft'] .ys-layout { grid-template-columns: 1fr; }
+  :root[data-theme^='yeasoft'] .ys-main { padding: 16px; }
+}
