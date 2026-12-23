@@ -35,7 +35,7 @@ interface ModifierGroup {
   options: Array<{ id: string; code: string; name: string; priceDelta: string }>;
 }
 interface Menu {
-  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean };
+  outlet: { code: string; name: string; serviceTypes: string[]; cutoff: string; counterStaffOnly?: boolean; autoOpenShift?: boolean; oneWaiterPerTable?: boolean };
   localTime: string;
   liquorAllowedNow: boolean;
   categories: Array<{ code: string; name: string }>;
@@ -191,7 +191,8 @@ export class WaiterApp {
   private checks: CheckSummary[] = [];
   private check: Check | null = null;
   private basket: BasketLine[] = [];
-  private category = 'FAV';
+  /** The open item group; '' shows the groups themselves. */
+  private category = '';
   private search = '';
   private selected = new Set<string>();
   private readonly queue = new OfflineQueue();
@@ -302,6 +303,7 @@ export class WaiterApp {
 
   async flush(): Promise<void> {
     if (!this.queue.list().length) return;
+    this.queue.repairDeviceIds(deviceId());
     const res = await this.queue.flush((a) =>
       (a.token ? api.requestAs(a.token, 'POST', a.path, a.body, a.key) : api.request('POST', a.path, a.body, a.key)).catch((err) => {
         // Already sent by another device or a held order: nothing left to do.
@@ -356,6 +358,16 @@ export class WaiterApp {
       if (this.check) return;
       sapFailed = closed.filter((c) => c.sapStatus === 'failed').map((c) => c.number);
     }
+    // Many numbered tables: show the occupied ones and pick a free number, not a wall of empty tables.
+    const pickByNumber = m.tables.length > 20;
+    const tableTile = (code: string, id: string, seats: number | null) => {
+      const open = byTable.get(code) ?? [];
+      return `<button class="table ${open.length ? 'busy' : ''} ${open.some((c) => c.readyLines) ? 'ready' : ''}" data-table="${esc(id)}" data-code="${esc(code)}">
+                  <strong>${esc(code)}</strong>
+                  <span>${open.length ? open.map((c) => `${esc(c.waiter)} · KSh ${kes(c.balance)}${c.offline ? ' ⏳' : ''}`).join('<br>') : `${seats} seats · free`}</span>
+                  ${open.some((c) => c.readyLines) ? '<i>Ready</i>' : ''}
+                </button>`;
+    };
     const label = (c: CheckSummary) => (c.tableCode ? `Table ${c.tableCode}` : c.tabName ?? (c.roomNumber ? `Room ${c.roomNumber}` : c.serviceType.replace('_', ' ')));
     const card = (c: CheckSummary) => `<li><button class="check-card ${c.readyLines ? 'ready' : ''}" data-open="${esc(c.id)}">
         <strong>${esc(label(c))}</strong><em>KSh ${kes(c.balance)}</em>
@@ -374,24 +386,18 @@ export class WaiterApp {
       ${pending.length ? `<div class="banner">${pending.length} action(s) waiting to be sent${pending.some((p) => p.error) ? ' · some were refused' : ''}</div>` : ''}
       ${sapFailed.length ? `<div class="banner">SAP did not accept ${esc(sapFailed.join(', '))}. See SAP postings in the back office.</div>` : ''}
       <div class="new-checks">
+        ${pickByNumber && m.outlet.serviceTypes.includes('table') ? '<button class="tile-btn t-go" data-act="opentable">＋ Open table</button>' : ''}
         ${counter && m.outlet.serviceTypes.includes('counter') ? '<button class="tile-btn t-go" data-new="counter">＋ Counter sale</button>' : ''}
         ${counter && m.outlet.serviceTypes.includes('table') ? '<button class="tile-btn t-tab" data-new="tab">＋ Bar tab</button>' : ''}
         ${m.outlet.serviceTypes.includes('takeaway') ? '<button class="tile-btn t-take" data-new="takeaway">＋ Takeaway</button>' : ''}
         ${m.outlet.serviceTypes.includes('room_service') ? '<button class="tile-btn t-room" data-new="room_service">＋ Room service</button>' : ''}
       </div>
       ${view === 'tables'
-        ? `<h2>Tables</h2>
+        ? `<h2>${pickByNumber ? 'Occupied tables' : 'Tables'}</h2>
           <div class="tables">
-            ${m.tables
-              .map((t) => {
-                const open = byTable.get(t.code) ?? [];
-                return `<button class="table ${open.length ? 'busy' : ''} ${open.some((c) => c.readyLines) ? 'ready' : ''}" data-table="${esc(t.id)}" data-code="${esc(t.code)}">
-                  <strong>${esc(t.code)}</strong>
-                  <span>${open.length ? open.map((c) => `${esc(c.waiter)} · KSh ${kes(c.balance)}${c.offline ? ' ⏳' : ''}`).join('<br>') : `${t.seats} seats · free`}</span>
-                  ${open.some((c) => c.readyLines) ? '<i>Ready</i>' : ''}
-                </button>`;
-              })
-              .join('') || '<p class="muted">No tables at this outlet.</p>'}
+            ${pickByNumber
+              ? [...byTable.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((code) => tableTile(code, '', null)).join('') || '<p class="muted">No table is open. Tap Open table to start one.</p>'
+              : m.tables.map((t) => tableTile(t.code, t.id, t.seats)).join('') || '<p class="muted">No tables at this outlet.</p>'}
           </div>
           <h2>Tabs, counter and room service</h2>
           <ul class="check-list">${others.map(card).join('') || '<li class="muted">No open tabs.</li>'}</ul>`
@@ -401,9 +407,13 @@ export class WaiterApp {
 
     this.root.querySelector('[data-act=paid]')!.addEventListener('click', () => void this.paidToday().catch(showError));
     this.root.querySelector('[data-act=refresh]')!.addEventListener('click', () => void this.flush().then(() => this.loadMenu()).then(() => this.showFloor(view)).catch(showError));
+    this.root.querySelector('[data-act=opentable]')?.addEventListener('click', () => void this.openByNumber(byTable).catch(showError));
     this.root.querySelectorAll<HTMLButtonElement>('[data-table]').forEach((b) =>
       b.addEventListener('click', () => {
         const open = byTable.get(b.dataset.code!) ?? [];
+        const me = api.session?.user;
+        const taken = open.find((c) => c.waiterId && c.waiterId !== me?.id);
+        if (taken && m.outlet.oneWaiterPerTable && !(me?.roles ?? []).some((r) => COUNTER_ROLES.includes(r))) return toast(`Table ${b.dataset.code} is served by ${taken.waiter}`, 'info');
         if (open.length === 1) void this.openExisting(open[0].id);
         else if (open.length > 1) void this.pickCheck(open);
         else void this.newCheck('table', b.dataset.table!);
@@ -448,6 +458,31 @@ export class WaiterApp {
     await go();
   }
 
+  /** Every table number as a button; numbers in use show who serves them. */
+  private async openByNumber(byTable: Map<string, CheckSummary[]>): Promise<void> {
+    const res = await modal(
+      'Open table',
+      `<input type="hidden" name="table"><div class="table-numbers">${this.menu!.tables
+        .map((t) => {
+          const by = byTable.get(t.code)?.[0]?.waiter;
+          return `<button type="button" data-number="${esc(t.id)}" ${by ? 'disabled' : ''}><strong>${esc(t.code)}</strong>${by ? `<small>${esc(by)}</small>` : ''}</button>`;
+        })
+        .join('')}</div>`,
+      {
+        submit: '', // tapping a number is enough
+        onMount: (f) => {
+          f.querySelectorAll<HTMLButtonElement>('[data-number]').forEach((b) =>
+            b.addEventListener('click', () => {
+              f.querySelector<HTMLInputElement>('[name=table]')!.value = b.dataset.number!;
+              (f as HTMLFormElement).requestSubmit();
+            }),
+          );
+        },
+      },
+    );
+    if (res?.table) await this.newCheck('table', res.table);
+  }
+
   private async pickCheck(list: CheckSummary[]) {
     const res = await modal(
       'Which check?',
@@ -485,7 +520,7 @@ export class WaiterApp {
     } catch (err) {
       if (!(err instanceof OfflineError)) return showError(err);
       // Offline: keep the check on the device and send it later (OPS-05).
-      this.enqueue({ method: 'POST', path: `${this.pos}/outlets/${this.outletCode}/checks`, body: payload, key, label: 'Open check', checkId: id });
+      this.enqueue({ method: 'POST', path: `${this.pos}/outlets/${this.outletCode}/checks`, body: { ...payload, savedOffline: true }, key, label: 'Open check', checkId: id });
       const table = this.menu!.tables.find((t) => t.id === tableId);
       this.check = {
         id, number: 'Offline', status: 'open', serviceType: String(payload.serviceType), tableId: tableId ?? null, tableCode: table?.code ?? null,
@@ -496,7 +531,7 @@ export class WaiterApp {
       this.saveLocal(this.check);
       toast('Offline: the check is saved on this tablet and will be sent when the connection returns', 'info');
     }
-    this.category = 'FAV';
+    this.category = '';
     this.selected.clear();
     this.renderCheck();
   }
@@ -512,7 +547,7 @@ export class WaiterApp {
     }
     this.basket = [];
     this.selected.clear();
-    this.category = 'FAV';
+    this.category = '';
     this.renderCheck();
   }
 
@@ -539,7 +574,6 @@ export class WaiterApp {
     const kind = { table: 'Dine-in', counter: 'Counter', takeaway: 'Takeaway', room_service: 'Room service' }[c.serviceType] ?? c.serviceType;
     const due = addMoney(c.totals.balance, basketTotal);
     const noPay = offline || this.basket.length > 0 || !Number(c.totals.balance);
-    const cats = [{ code: 'ALL', name: 'All' }, { code: 'FAV', name: '★ Favourites' }, ...m.categories];
 
     this.screen(
       'menu',
@@ -551,9 +585,6 @@ export class WaiterApp {
             ${open ? '' : `<span class="chip">${esc(c.status)}</span>`}
           </div>
           <label class="search"><span aria-hidden="true">⌕</span><input type="search" data-search placeholder="Search item or code…" value="${esc(this.search)}" ${open ? '' : 'disabled'}></label>
-          <nav class="cats">
-            ${cats.map((k) => `<button class="${this.category === k.code ? 'on' : ''} ${tileClass(k.code)}" data-cat="${esc(k.code)}">${esc(k.name)}</button>`).join('')}
-          </nav>
           <div class="items" data-items>${this.itemsHtml()}</div>
         </section>
         <section class="order">
@@ -635,11 +666,6 @@ export class WaiterApp {
       const finished = c.status !== 'open';
       void this.showFloor().then(() => finished && this.afterSale());
     });
-    on('[data-cat]', (el) => {
-      this.category = el.dataset.cat!;
-      this.search = '';
-      this.renderCheck();
-    });
     const search = this.root.querySelector<HTMLInputElement>('[data-search]')!;
     search.addEventListener('input', () => {
       this.search = search.value;
@@ -647,6 +673,16 @@ export class WaiterApp {
     });
     // Delegated, so tiles redrawn by the search keep working.
     this.root.querySelector('[data-items]')!.addEventListener('click', (e) => {
+      const group = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
+      if (group) {
+        this.category = group.dataset.cat!;
+        this.search = '';
+        this.renderCheck();
+        // Far down a long list, the next one starts from its top.
+        const items = this.root.querySelector('[data-items]')!;
+        if (items.getBoundingClientRect().top < 0) items.scrollIntoView({ block: 'start' });
+        return;
+      }
       const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-item]');
       if (tile && !tile.hasAttribute('disabled')) void this.pickItem(tile.dataset.item!);
     });
@@ -700,17 +736,25 @@ export class WaiterApp {
     act('customer', () => this.askCustomer(false));
   }
 
-  /** Menu tiles for the chosen category, or every item matching the search. */
+  /** The item groups as tiles, the items of the open group, or every item matching the search. */
   private itemsHtml(): string {
     const m = this.menu!;
     const c = this.check!;
     const term = this.search.trim().toLowerCase();
-    const visible = groupItems(m.items).filter((g) =>
+    const all = groupItems(m.items);
+    const groups = menuGroups(m.categories, all.map((g) => ({ categoryCode: g.rows[0].categoryCode, isFavourite: g.rows.some((r) => r.isFavourite) })));
+    if (!term && !this.category) {
+      return groups
+        .map((k) => `<button class="tile ${tileClass(k.code)}" data-cat="${esc(k.code)}"><strong>${esc(k.name)}</strong><span>${k.count} item${k.count === 1 ? '' : 's'}</span></button>`)
+        .join('');
+    }
+    const head = term ? '' : `<div class="group-head"><button data-cat="">‹ All groups</button><h2>${esc(groups.find((k) => k.code === this.category)?.name ?? '')}</h2></div>`;
+    const visible = all.filter((g) =>
       term
         ? g.rows.some((r) => r.name.toLowerCase().includes(term) || r.code.toLowerCase().includes(term))
         : this.category === 'ALL' || (this.category === 'FAV' ? g.rows.some((r) => r.isFavourite) : g.rows[0].categoryCode === this.category),
     );
-    return (
+    return head + (
       visible
         .map((g) => {
           const r = g.rows[0];
@@ -880,8 +924,9 @@ export class WaiterApp {
     if (!(await this.customerBeforeSettling())) return;
     const c = this.check!;
     const due = c.totals.balance;
-    const stk = await this.mpesaEnabled();
-    const c2b = stk && !!this.mpesaStatus?.c2b;
+    const mpesa = await this.mpesaEnabled();
+    const stk = mpesa && this.mpesaStatus?.posPrompts !== false;
+    const c2b = mpesa && !!this.mpesaStatus?.c2b;
     const res = await modal(
       `Pay ${c.number}`,
       `<p class="big-number">KSh ${kes(due)} due</p>
@@ -957,8 +1002,8 @@ export class WaiterApp {
       this.check = out;
       toast(Number(out.change) ? `Paid. Change: KES ${kes(out.change)}` : out.status === 'closed' ? 'Paid and closed' : `Paid. ${kes(out.totals.balance)} still due`, 'ok');
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'no_open_shift') {
-        toast('Open your cash shift before taking cash', 'error');
+      if (err instanceof ApiError && (err.code === 'no_open_shift' || err.code === 'shift_closed')) {
+        toast(err.message, 'error');
         return this.shiftDialog();
       }
       throw err;
@@ -969,12 +1014,12 @@ export class WaiterApp {
   // ---------------------------------------------------------------------------
   // M-PESA Express prompts (INT-01)
   // ---------------------------------------------------------------------------
-  private mpesaStatus: { enabled: boolean; c2b?: boolean } | null = null;
+  private mpesaStatus: { enabled: boolean; c2b?: boolean; posPrompts?: boolean } | null = null;
 
   private async mpesaEnabled(): Promise<boolean> {
     if (this.mpesaStatus === null) {
       try {
-        this.mpesaStatus = await api.get<{ enabled: boolean; c2b?: boolean }>(`/properties/${this.property}/mpesa/status`);
+        this.mpesaStatus = await api.get<{ enabled: boolean; c2b?: boolean; posPrompts?: boolean }>(`/properties/${this.property}/mpesa/status`);
       } catch {
         return false; // offline or not allowed: fall back to typing the code
       }
@@ -1560,7 +1605,7 @@ export class WaiterApp {
     type Shift = { id: string; number: string; outletName: string; openingFloat: string; openedAt: string; movements: Array<{ kind: string; amount: string; reason: string }>; sales: Array<Pick<CheckSummary, 'number' | 'settlement' | 'closedAt' | 'total' | 'sapStatus' | 'sapDocNum'>>; salesTotal: string };
     const current = await api.get<Shift | ''>(`${this.pos}/shifts/current`);
     if (!current) {
-      const res = await modal('Open cash shift', `<p>Count the float in the drawer at ${esc(this.menu!.outlet.name)}.</p><label>Opening float (KES)<input name="float" inputmode="decimal" required pattern="\\d+(\\.\\d{1,2})?"></label>`, {
+      const res = await modal('Open cash shift', `<p>Count the float in the drawer at ${esc(this.menu!.outlet.name)}.</p><label>Opening float (KES)<input name="float" inputmode="decimal" required ${this.menu!.outlet.autoOpenShift ? 'value="0"' : ''} pattern="\\d+(\\.\\d{1,2})?"></label>`, {
         submit: 'Open shift',
       });
       if (!res) return;
@@ -1615,6 +1660,18 @@ export function evenShare(amount: string, people: number): string {
   return `${share / 100n}.${String(share % 100n).padStart(2, '0')}`;
 }
 
+/** Groups to choose from: favourites first when there are any, then each group with items, then everything. */
+export function menuGroups(
+  categories: Array<{ code: string; name: string }>,
+  items: Array<{ categoryCode: string; isFavourite: boolean }>,
+): Array<{ code: string; name: string; count: number }> {
+  return [
+    { code: 'FAV', name: '★ Favourites', count: items.filter((i) => i.isFavourite).length },
+    ...categories.map((k) => ({ code: k.code, name: k.name, count: items.filter((i) => i.categoryCode === k.code).length })),
+    { code: 'ALL', name: 'All items', count: items.length },
+  ].filter((k) => k.count > 0);
+}
+
 /** Tile colour by category, so a waiter finds food, beer, spirits and soft drinks at a glance. */
 export function tileClass(category: string): string {
   const known: Record<string, string> = {
@@ -1631,11 +1688,17 @@ function minPrice(rows: MenuRow[]): string {
   return rows.map((r) => r.price).sort((a, b) => Number(a) - Number(b))[0];
 }
 
-export function deviceId(): string {
-  let id = localStorage.getItem('yeastay.pwa.device');
+/**
+ * The machine a bill was opened on: the registered one, or this browser's own
+ * id. It has its own key: 'yeastay.pwa.device' holds the registration, and
+ * sending that instead made the server refuse every new bill (K1, 17 Dec 2026).
+ */
+export function deviceId(registered = api.device?.id, store: Pick<Storage, 'getItem' | 'setItem'> = localStorage): string {
+  if (registered) return registered;
+  let id = store.getItem('yeastay.pwa.browserId');
   if (!id) {
     id = `tab-${crypto.randomUUID().slice(0, 8)}`;
-    localStorage.setItem('yeastay.pwa.device', id);
+    store.setItem('yeastay.pwa.browserId', id);
   }
   return id;
 }

@@ -589,6 +589,73 @@ describe('Point of sale (POS, BIL-02/11/12, AT-02/03/07/09/10/13/14/18)', () => 
   });
 
   // ---------------------------------------------------------------------------
+  it('tables 1 to 80: an occupied table stays with its waiter, and bar staff and cashiers can still take payment (K1, 17 Dec 2026)', async () => {
+    const settings = (body: object) => api('k1.manager').put(`${POS}/outlets/K1-COCKTAIL/settings`, body).expect(200);
+    const before = (await api('k1.waiter').get(`${POS}/outlets/K1-COCKTAIL/menu`).expect(200)).body.tables.map((t: { code: string }) => t.code);
+    expect((await settings({ tableCount: 80, oneWaiterPerTable: true })).body).toMatchObject({ tableCount: 80, oneWaiterPerTable: true });
+    try {
+      const menu = (await api('k1.waiter').get(`${POS}/outlets/K1-COCKTAIL/menu`).expect(200)).body;
+      expect(menu.tables.map((t: { code: string }) => t.code)).toEqual(Array.from({ length: 80 }, (_, i) => String(i + 1)));
+      const at = (n: number) => menu.tables[n - 1].id as string;
+      const open = (user: string, n: number, extra: object = {}) =>
+        api(user).post(`${POS}/outlets/K1-COCKTAIL/checks`, { serviceType: 'table', tableId: at(n), covers: 2, ...extra });
+      const water = [{ portionId: (await item('K1-COCKTAIL', 'SD-WATER')).portionId, quantity: '1' }];
+
+      const barman = (await open('k1.bartender', 7).expect(201)).body;
+      const refused = await open('k1.waiter', 7).expect(409);
+      expect(refused.body).toMatchObject({ error: 'table_taken', message: 'Table 7 is already served by K1 bartender; choose another table' });
+      expect((await add('k1.waiter', barman.id, water).expect(409)).body.error).toBe('table_taken');
+      // Already taken on a machine that was offline: the sale is kept.
+      const offline = (await open('k1.waiter', 7, { savedOffline: true }).expect(201)).body;
+
+      const mine = (await open('k1.waiter', 8).expect(201)).body;
+      await open('k1.waiter', 8).expect(201); // the same waiter may open a second bill there
+      await add('k1.waiter', mine.id, water).expect(200);
+      expect((await api('k1.waiter').post(`${POS}/checks/${mine.id}/transfer`, { tableId: at(7) }).expect(409)).body.error).toBe('table_taken');
+      await add('k1.cashier', mine.id, water).expect(200); // cashiers are not held back
+      for (const c of (await api('k1.manager').get(`${POS}/outlets/K1-COCKTAIL/checks`).expect(200)).body as { id: string; tableCode: string | null }[]) {
+        if (c.tableCode && ['7', '8'].includes(c.tableCode)) await api('k1.manager').post(`${POS}/checks/${c.id}/void`, { reason: 'Test over', approval: MANAGER }).expect(200);
+      }
+      expect(offline.tableCode).toBe('7');
+    } finally {
+      await settings({ oneWaiterPerTable: false });
+      const owner = await ownerClient();
+      try {
+        await owner.query(`UPDATE pos_tables SET is_active = code = ANY ($1) WHERE outlet_id = (SELECT id FROM outlets WHERE code = 'K1-COCKTAIL')`, [before]);
+      } finally {
+        await owner.end();
+      }
+    }
+  });
+
+  it('where the outlet says so, the first payment opens the shift at zero; after closing it, the next is opened by hand (K1, 17 Dec 2026)', async () => {
+    const settings = (autoOpenShift: boolean) => api('k1.manager').put(`${POS}/outlets/K1-COCKTAIL/settings`, { autoOpenShift }).expect(200);
+    const bill = async () => {
+      const c = await openCheck('k1.bartender', 'K1-COCKTAIL');
+      await add('k1.bartender', c.id, [{ portionId: (await item('K1-COCKTAIL', 'SD-WATER')).portionId, quantity: '1' }]).expect(200);
+      return c.id as string;
+    };
+    const pay = (id: string) => api('k1.bartender').post(`${POS}/checks/${id}/payments`, { tenders: [{ tender: 'cash', amount: '120.00' }] });
+    expect((await settings(true)).body.autoOpenShift).toBe(true);
+    try {
+      const [a, b] = [await bill(), await bill()];
+      await Promise.all([pay(a).expect(200), pay(b).expect(200)]); // sent at once: still one shift
+      const shift = (await api('k1.bartender').get(`${POS}/shifts/current`).expect(200)).body;
+      expect(shift.openingFloat).toBe('0.00');
+      const closed = await api('k1.bartender').post(`${POS}/shifts/${shift.id}/close`, { countedAmount: '240.00' }).expect(200);
+      expect(closed.body).toMatchObject({ expectedAmount: '240.00', variance: '0.00' });
+
+      const late = await bill();
+      expect((await pay(late).expect(409)).body.error).toBe('shift_closed');
+      const next = await api('k1.bartender').post(`${POS}/shifts`, { outletCode: 'K1-COCKTAIL', openingFloat: '0.00' }).expect(201);
+      await pay(late).expect(200);
+      await api('k1.bartender').post(`${POS}/shifts/${next.body.id}/close`, { countedAmount: '120.00' }).expect(200);
+    } finally {
+      await settings(false);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // Small World has the most rooms, so these stays never take rooms the front-desk suite books at K1.
   describe('charge to room (POS-09, BIL-02, BIL-11, BIL-12, AT-02, AT-07, AT-09)', () => {
     const SW = '/api/properties/SW';

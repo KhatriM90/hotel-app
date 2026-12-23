@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { HOUSE_ACCOUNT_KINDS, KRA_PIN_PATTERN, POS_TENDERS, SERVICE_TYPES } from '@hotel/shared';
 import { z } from 'zod';
-import { CurrentProperty, PosBridgeOnly, PropertyScoped, RequirePermission } from '../auth/decorators';
+import { CurrentProperty, CurrentUser, PosBridgeOnly, PropertyScoped, RequirePermission } from '../auth/decorators';
 import { ZodPipe } from '../common/zod.pipe';
+import { AuthUser } from '../db/request-context';
 import { Amount, ApprovalInput, CurrentPropertyT, IsoDate, Quantity, Reason, Time } from '../frontoffice/common';
 import { FoliosService } from '../frontoffice/folios.service';
 import { Idempotent } from '../idempotency/idempotency';
@@ -37,6 +38,7 @@ const OpenCheck = z.object({
   notes: z.string().max(500).nullish(),
   deviceId: z.string().regex(/^[A-Za-z0-9._:-]{4,80}$/).nullish(),
   clientOpenedAt: z.string().datetime({ offset: true }).nullish(),
+  savedOffline: z.boolean().optional(),
 });
 const AddLines = z.object({
   lines: z
@@ -140,7 +142,7 @@ const HouseAccount = z.object({
   costCentre: z.string().max(40).nullish(),
 });
 const PropertySettings = z
-  .object({ businessDayCutoff: Time.optional(), posDiscountFreePercent: Percent.optional() })
+  .object({ businessDayCutoff: Time.optional(), posDiscountFreePercent: Percent.optional(), posMpesaPrompts: z.boolean().optional() })
   .refine((v) => Object.keys(v).length > 0, 'nothing to change');
 const OutletSettings = z.object({
   posEnabled: z.boolean().optional(),
@@ -149,6 +151,9 @@ const OutletSettings = z.object({
   liquorPolicy: z.enum(['block', 'warn']).optional(),
   stockPolicy: z.enum(['block', 'warn']).optional(),
   counterStaffOnly: z.boolean().optional(),
+  autoOpenShift: z.boolean().optional(),
+  oneWaiterPerTable: z.boolean().optional(),
+  tableCount: z.number().int().min(1).max(200).optional(),
   liquorHours: z.array(z.object({ weekday: z.number().int().min(1).max(7), opensAt: Time, closesAt: Time })).max(7).optional(),
   routes: z.object({ kitchen: Code.nullish(), bar: Code.nullish() }).optional(),
 });
@@ -184,6 +189,7 @@ const PosBridgeResult = z.object({
   outcome: z.enum(['printed', 'failed']),
   error: z.string().max(1000).nullish(),
 });
+const StaffPin = z.object({ pin: z.string().regex(/^\d{4,6}$/, 'A PIN is 4 to 6 digits') });
 const RegisterDevice = DeviceSettings.extend({ name: z.string().trim().min(2).max(60) });
 
 // ---------------------------------------------------------------------------
@@ -725,6 +731,19 @@ export class PosDevicesController {
   @RequirePermission('pos.device.manage')
   staff(@CurrentProperty() p: CurrentPropertyT) {
     return this.devices.staff(p.id);
+  }
+
+  /** Not idempotency-keyed: a stored request hash would give a short PIN away, and setting it twice is harmless. */
+  @Post('staff/:userId/set-pin')
+  @HttpCode(200)
+  @RequirePermission('pos.device.manage')
+  setPin(
+    @CurrentProperty() p: CurrentPropertyT,
+    @CurrentUser() user: AuthUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body(new ZodPipe(StaffPin)) b: Body<typeof StaffPin>,
+  ) {
+    return this.devices.setPin(p.id, userId, b.pin, user);
   }
 
   @Post('staff/:userId/clear-pin')

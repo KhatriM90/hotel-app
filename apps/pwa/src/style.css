@@ -107,6 +107,11 @@ a.mode { text-decoration: none; box-sizing: border-box; }
 .table.busy span { color: #fff; font-weight: 600; }
 .table.ready { border-color: var(--ys-amber); box-shadow: 0 0 0 3px rgb(232 163 61 / 45%); }
 .table i { position: absolute; top: 8px; right: 10px; font-style: normal; font-size: 11px; font-weight: 700; background: var(--ys-amber); color: var(--ys-night); padding: 2px 8px; border-radius: 999px; }
+.table-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; max-height: 60vh; overflow-y: auto; }
+.table-numbers button { display: grid; align-content: center; justify-items: center; min-height: 60px; padding: 4px; }
+.table-numbers strong { font-size: 22px; }
+.table-numbers small { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-numbers button:disabled { opacity: .45; }
 .check-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .check-list li.muted { grid-column: 1 / -1; }
 .check-card { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; padding: 14px 16px; background: var(--surface); border-radius: 16px; }
@@ -124,10 +129,10 @@ a.mode { text-decoration: none; box-sizing: border-box; }
 .search input { flex: 1; border: 0; background: transparent; font-size: 18px; min-height: 56px; padding: 0; }
 .search input:focus-visible { outline: none; }
 .search:focus-within { border-color: var(--ys-amber); }
-.cats { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; }
-.cats button { white-space: nowrap; min-height: 52px; padding: 0 18px; background: var(--surface); border-color: var(--line-dark); border-bottom: 3px solid var(--cat, var(--line-dark)); }
-.cats button.on { background: var(--cat, var(--ys-amber)); border-color: var(--cat, var(--ys-amber)); color: #fff; font-weight: 700; }
-.cats button.t-all.on, .cats button.t-fav.on { background: var(--ys-amber); border-color: var(--ys-amber); color: var(--ys-night); }
+/* The item groups fill the menu area as tiles; an open group shows its name and the way back (K1, 17 Dec 2026). */
+.group-head { grid-column: 1 / -1; position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 6px 0; background: var(--bg); }
+.group-head button { min-height: 56px; padding: 0 20px; font-size: 18px; font-weight: 700; background: var(--surface-2); }
+.group-head h2 { margin: 0; font-size: 22px; }
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .tile { position: relative; display: grid; gap: 6px; align-content: center; justify-items: center; text-align: center; min-height: 118px; padding: 12px;
   border: 0; border-radius: 16px; color: #fff; background: linear-gradient(165deg, color-mix(in srgb, var(--cat) 82%, #fff), var(--cat));
@@ -240,6 +245,10 @@ canvas.sig { width: 100%; height: 160px; border: 1px dashed var(--ink-dim); bord
   .order { position: static; max-height: none; }
   .bottom-nav button { min-width: 0; flex: 1; }
   .bottom-nav .spacer { display: none; }
+}
+
+@media (max-width: 600px) {
+  .items { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 }
 
 /* Kahama meeting fixes (9 Nov 2026) --------------------------------------- */

@@ -217,6 +217,28 @@ describe('Kahama POS fixes: bill reprint control and shared tablets', () => {
       await device(deviceToken).pin(waiterId, '3958').expect(200);
     });
 
+    it('a manager sets staff PINs, but not those of another manager', async () => {
+      await api('km.waiter').post(`${POS}/staff/${waiterId}/set-pin`, { pin: '6182' }).expect(403);
+      expect((await api('km.manager').post(`${POS}/staff/${waiterId}/set-pin`, { pin: '1234' }).expect(400)).body.error).toBe('pin_weak');
+      await api('km.manager').post(`${POS}/staff/${waiterId}/set-pin`, { pin: '6182' }).expect(200);
+      await device(deviceToken).pin(waiterId, '6182').expect(200);
+
+      const { rows } = await (async () => {
+        const owner = await ownerClient();
+        try {
+          return await owner.query<{ username: string; id: string }>("SELECT username, id FROM users WHERE username IN ('km.manager', 'k1.waiter', 'owner')");
+        } finally {
+          await owner.end();
+        }
+      })();
+      const id = (u: string) => rows.find((r) => r.username === u)!.id;
+      await api('km.manager').post(`${POS}/staff/${id('km.manager')}/set-pin`, { pin: '7391' }).expect(200);
+      await api('km.manager').post(`${POS}/staff/${id('k1.waiter')}/set-pin`, { pin: '7391' }).expect(404);
+      await api('km.manager').post(`${POS}/staff/${id('owner')}/set-pin`, { pin: '7391' }).expect(404);
+      await as(await login(app, 'owner')).post(`${POS}/staff/${id('km.manager')}/set-pin`, { pin: '8264' }).expect(200);
+      await api('km.manager').post(`${POS}/staff/${waiterId}/set-pin`, { pin: '3958' }).expect(200);
+    });
+
     it('a manager changes the sign-out settings; unregistering the tablet ends its PIN sessions', async () => {
       const upd = await api('km.manager').patch(`${POS}/devices/${deviceId}`, { idleSignoutSeconds: 300, signoutAfterSend: false }).expect(200);
       expect(upd.body).toMatchObject({ idleSignoutSeconds: 300, signoutAfterSend: false });

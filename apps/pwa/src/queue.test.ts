@@ -22,6 +22,23 @@ describe('offline order queue (OPS-05)', () => {
     expect(q.list()).toEqual([]);
   });
 
+  it('gives bills saved with an unusable machine id the right one and tries them again', async () => {
+    const q = new OfflineQueue(memory());
+    q.add({ ...action('A', 'open'), body: { tabName: 'Brian', deviceId: '{"id":"d1","name":"Guinness"}' } });
+    q.add(action('A', 'lines'));
+    await q.flush(async () => {
+      throw new ApiError(400, 'deviceId: Invalid', 'bad_request');
+    });
+    expect(q.list()[0].error).toBe('deviceId: Invalid');
+
+    q.repairDeviceIds('tab-12345678');
+    const sent: QueuedAction[] = [];
+    expect((await q.flush(async (a) => void sent.push(a))).sent).toBe(2);
+    expect(sent[0].body).toEqual({ tabName: 'Brian', deviceId: 'tab-12345678' });
+    expect(sent[0].key).not.toBe('k-open');
+    expect(sent[1].key).toBe('k-lines');
+  });
+
   it('stops when the server is still unreachable and keeps the rest', async () => {
     const q = new OfflineQueue(memory());
     q.add(action('A', 'open'));

@@ -115,6 +115,40 @@ export class PosShiftsService {
     });
   }
 
+  /**
+   * Opens the caller's shift with a zero float as part of their first payment
+   * of the day, where the outlet allows it (K1, 17 Dec 2026). The lock keeps two
+   * payments sent at once on one shift.
+   */
+  async openAtZero(q: Queryable, propertyId: string, outletId: string, outletDayId: string, businessDate: string): Promise<string> {
+    await q.query(`SELECT pg_advisory_xact_lock(hashtextextended('cashier_shift:' || $1::text, 0))`, [actorId()]);
+    const { rows: [open] } = await q.query<{ id: string }>(
+      `SELECT id FROM cashier_shifts WHERE property_id = $1 AND user_id = $2 AND status = 'open'`,
+      [propertyId, actorId()],
+    );
+    if (open) return open.id;
+    const number = await this.numbering.next(propertyId, 'CASH_SHIFT');
+    let id: string;
+    try {
+      const { rows } = await q.query<{ id: string }>(
+        `INSERT INTO cashier_shifts (property_id, number, outlet_id, outlet_day_id, user_id, opening_float)
+         VALUES ($1, $2, $3, $4, $5, 0) RETURNING id`,
+        [propertyId, number, outletId, outletDayId, actorId()],
+      );
+      id = rows[0].id;
+    } catch (err) {
+      if ((err as { constraint?: string }).constraint === 'cashier_shifts_one_open_per_user') {
+        throw conflict('You have an open cashier shift at another property; close it first', 'shift_open');
+      }
+      throw err;
+    }
+    await this.audit.record({
+      action: 'pos.shift_open', entityType: 'cashier_shift', entityId: id, propertyId, businessDate,
+      newValues: { number, openingFloat: '0.00', automatic: true },
+    });
+    return id;
+  }
+
   /** The caller's open shift, without the expected drawer (blind count). */
   async current(propertyId: string) {
     return this.db.tx(async (q) => {

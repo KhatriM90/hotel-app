@@ -196,12 +196,18 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
 
   /** What the tablets and reception screens need to know. */
   async status(propertyId: string) {
-    const { rows } = await this.db.tx(
-      (q) => q.query('SELECT 1 FROM mpesa_tills WHERE property_id = $1 AND is_active AND c2b_registered_at IS NOT NULL LIMIT 1', [propertyId]),
+    const { rows: [p] } = await this.db.tx(
+      (q) => q.query<{ c2b: boolean; prompts: boolean }>(
+        `SELECT pos_mpesa_prompts AS prompts,
+                EXISTS (SELECT 1 FROM mpesa_tills WHERE property_id = $1 AND is_active AND c2b_registered_at IS NOT NULL) AS c2b
+           FROM properties WHERE id = $1`,
+        [propertyId],
+      ),
       { all: false, propertyIds: [propertyId] },
     );
     // c2b: payments made straight to this property's tills arrive, so staff check codes instead of typing them unchecked.
-    return { enabled: this.enabled, environment: this.config.MPESA_ENV, c2b: this.enabled && rows.length > 0 };
+    // posPrompts: whether the POS offers to send a prompt; a property can switch that off.
+    return { enabled: this.enabled, environment: this.config.MPESA_ENV, c2b: this.enabled && p.c2b, posPrompts: this.enabled && p.prompts };
   }
 
   /** Public base address for Safaricom callbacks (secret path token included). */
@@ -223,6 +229,8 @@ export class MpesaService implements OnModuleInit, OnModuleDestroy {
     const existing = await this.byKey(propertyId, key);
     if (existing) return existing;
     const id = await this.db.tx(async (q) => {
+      const { rows: [p] } = await q.query<{ on: boolean }>('SELECT pos_mpesa_prompts AS on FROM properties WHERE id = $1', [propertyId]);
+      if (!p.on) throw conflict('M-PESA prompts are switched off on the POS here; type the M-PESA code instead', 'mpesa_prompts_off');
       const { check, due } = await this.settlement.promptable(q, propertyId, checkId);
       const amount = this.wholeShillings(input.amount ?? due, due);
       const to = await this.destination(q, propertyId, check.outletId);

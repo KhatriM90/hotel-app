@@ -258,11 +258,14 @@ interface OutletSettings {
   liquorPolicy: 'block' | 'warn';
   stockPolicy: 'block' | 'warn';
   counterStaffOnly: boolean;
+  autoOpenShift: boolean;
+  oneWaiterPerTable: boolean;
+  tableCount: number;
   liquorHours: Array<{ weekday: number; opensAt: string; closesAt: string }>;
   routes: { kitchen?: string; bar?: string };
 }
 interface Settings {
-  property: { code: string; name: string; timezone: string; businessDayCutoff: string; posDiscountFreePercent: string; currentBusinessDate: string };
+  property: { code: string; name: string; timezone: string; businessDayCutoff: string; posDiscountFreePercent: string; currentBusinessDate: string; posMpesaPrompts: boolean };
   outlets: OutletSettings[];
   stations: Array<{ code: string; name: string; kind: string; isActive: boolean }>;
 }
@@ -271,13 +274,14 @@ function PropertySettingsForm({ s, onDone }: { s: Settings; onDone: () => void }
   const { property } = useSession();
   const [cutoff, setCutoff] = useState(s.property.businessDayCutoff);
   const [free, setFree] = useState(s.property.posDiscountFreePercent);
+  const [prompts, setPrompts] = useState(s.property.posMpesaPrompts);
   const action = useAction();
   return (
     <form
       className="ys-card ys-section ys-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await action.run(() => api.put(`${pos(property.code)}/settings`, { businessDayCutoff: cutoff, posDiscountFreePercent: String(Number(free)) }))) onDone();
+        if (await action.run(() => api.put(`${pos(property.code)}/settings`, { businessDayCutoff: cutoff, posDiscountFreePercent: String(Number(free)), posMpesaPrompts: prompts }))) onDone();
       }}
     >
       <h2>Business day</h2>
@@ -287,6 +291,11 @@ function PropertySettingsForm({ s, onDone }: { s: Settings; onDone: () => void }
         </Field>
         <Field label="Discount without approval (%)" hint="Larger discounts need a manager; 100% is a comp and always needs one.">
           <input type="number" min={0} max={100} step="0.01" required value={free} onChange={(e) => setFree(e.target.value)} />
+        </Field>
+        <Field label="M-PESA prompts on the POS" hint="Off: staff type the code from the guest's SMS. Reception can still send prompts.">
+          <select value={prompts ? 'on' : 'off'} onChange={(e) => setPrompts(e.target.value === 'on')}>
+            <option value="on">On</option><option value="off">Off</option>
+          </select>
         </Field>
       </div>
       <ErrorText error={action.error} />
@@ -305,6 +314,9 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
     liquorPolicy: o.liquorPolicy,
     stockPolicy: o.stockPolicy,
     counterStaffOnly: o.counterStaffOnly,
+    autoOpenShift: o.autoOpenShift,
+    oneWaiterPerTable: o.oneWaiterPerTable,
+    tableCount: '',
     kitchen: o.routes.kitchen ?? '',
     bar: o.routes.bar ?? '',
   });
@@ -324,6 +336,9 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
       liquorPolicy: form.liquorPolicy,
       stockPolicy: form.stockPolicy,
       counterStaffOnly: form.counterStaffOnly,
+      autoOpenShift: form.autoOpenShift,
+      oneWaiterPerTable: form.oneWaiterPerTable,
+      ...(form.tableCount ? { tableCount: Number(form.tableCount) } : {}),
       routes: { kitchen: form.kitchen || null, bar: form.bar || null },
       ...(o.sellsAlcohol ? { liquorHours: hours.flatMap((h, i) => (h.on ? [{ weekday: i + 1, opensAt: h.opensAt, closesAt: h.closesAt }] : [])) } : {}),
     };
@@ -375,6 +390,19 @@ function OutletSettingsModal({ o, s, onClose, onDone }: { o: OutletSettings; s: 
             <select value={form.counterStaffOnly ? 'staff' : 'all'} onChange={(e) => set({ counterStaffOnly: e.target.value === 'staff' })}>
               <option value="all">Any POS user</option><option value="staff">Barmen, cashiers and supervisors only</option>
             </select>
+          </Field>
+          <Field label="Opening a cash shift" hint="By itself: a person's first payment of the day opens their shift with 0. After closing a shift, the next one is opened by hand.">
+            <select value={form.autoOpenShift ? 'auto' : 'hand'} onChange={(e) => set({ autoOpenShift: e.target.value === 'auto' })}>
+              <option value="hand">By hand, with a float</option><option value="auto">By itself, with 0</option>
+            </select>
+          </Field>
+          <Field label="Occupied tables" hint="Own waiter only: bar staff, cashiers and supervisors can still open the bill to take payment.">
+            <select value={form.oneWaiterPerTable ? 'own' : 'any'} onChange={(e) => set({ oneWaiterPerTable: e.target.value === 'own' })}>
+              <option value="any">Any waiter</option><option value="own">Only the waiter who opened the table</option>
+            </select>
+          </Field>
+          <Field label="Number the tables 1 to" hint={`Now ${o.tableCount} tables. Leave empty to keep them; a number replaces them with tables 1, 2, 3 and so on.`}>
+            <input type="number" min={1} max={200} value={form.tableCount} onChange={(e) => set({ tableCount: e.target.value })} />
           </Field>
         </div>
         {o.sellsAlcohol && (
@@ -927,7 +955,36 @@ function DeviceRow({ d, onDone }: { d: Device; onDone: () => void }) {
   );
 }
 
+function SetPin({ person, onClose, onDone }: { person: StaffPin; onClose: () => void; onDone: () => void }) {
+  const { property } = useSession();
+  const action = useAction<unknown>();
+  const [pin, setPin] = useState('');
+  const [again, setAgain] = useState('');
+  const input = (value: string, set: (v: string) => void) => (
+    <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={value} onChange={(e) => set(e.target.value.replace(/\D/g, ''))} />
+  );
+  return (
+    <Modal title={`Set PIN · ${person.displayName}`} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!/^\d{4,6}$/.test(pin)) return action.setError('A PIN is 4 to 6 digits');
+          if (pin !== again) return action.setError('The two PINs differ');
+          void action.run(() => api.post(`${pos(property.code)}/staff/${person.id}/set-pin`, { pin })).then((r) => r && onDone());
+        }}
+      >
+        <p className="ys-muted">4 to 6 digits, not all the same and not a run like 1234. Tell only {person.displayName}: everything done under this PIN is recorded as theirs.</p>
+        <Field label="New PIN" required>{input(pin, setPin)}</Field>
+        <Field label="New PIN again" required>{input(again, setAgain)}</Field>
+        <ErrorText error={action.error} />
+        <button className="ys-btn" type="submit" disabled={action.busy}>Save PIN</button>
+      </form>
+    </Modal>
+  );
+}
+
 export function PosTabletsPage() {
+  const [setting, setSetting] = useState<StaffPin | null>(null);
   const { property } = useSession();
   const devices = useLoad(() => api.get<Device[]>(`${pos(property.code)}/devices`), [property.code]);
   const staff = useLoad(() => api.get<StaffPin[]>(`${pos(property.code)}/staff-pins`), [property.code]);
@@ -940,7 +997,7 @@ export function PosTabletsPage() {
       <p className="ys-muted">
         A manager registers a shared tablet from the tablet itself (YeaStay POS → Register this tablet). On a registered tablet staff sign in by tapping their name and entering
         their own PIN, and the tablet signs them out after the idle time below, and after every Send or finished payment if ticked. Everything is recorded under the person
-        signed in. Staff set their PIN on the tablet with "Set my PIN" after signing in with their password.
+        signed in. A manager sets each person's PIN below; staff can also change their own on the tablet with "Set my PIN".
       </p>
       <h2>Registered tablets</h2>
       <ErrorText error={devices.error} />
@@ -965,12 +1022,13 @@ export function PosTabletsPage() {
                 {s.pinLockedUntil ? `Locked until ${when(s.pinLockedUntil)}` : s.pinSet ? `Set ${when(s.pinSetAt)}` : 'Not set'}
               </td>
               <td>
+                <button className="ys-btn small" disabled={action.busy} onClick={() => setSetting(s)}>{s.pinSet ? 'Change PIN' : 'Set PIN'}</button>{' '}
                 {s.pinSet && (
                   <button
                     className="ys-btn small ghost"
                     disabled={action.busy}
                     onClick={() => {
-                      if (window.confirm(`Clear ${s.displayName}'s PIN? They sign in with their password and set a new one.`)) {
+                      if (window.confirm(`Clear ${s.displayName}'s PIN? They cannot sign in with a PIN until a new one is set.`)) {
                         void action.run(({ key }) => api.post(`${pos(property.code)}/staff/${s.id}/clear-pin`, {}, key)).then((r) => r && staff.reload());
                       }
                     }}
@@ -983,6 +1041,7 @@ export function PosTabletsPage() {
           ))}
         </tbody>
       </table>
+      {setting && <SetPin person={setting} onClose={() => setSetting(null)} onDone={() => { setSetting(null); staff.reload(); }} />}
     </>
   );
 }
